@@ -1,0 +1,414 @@
+"""Native ThinOS remote desktop launcher. Run with python -I main.py --viewer-file PATH."""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+from time import monotonic
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
+
+from config_api import ConfigAPI, endpoint, valid_token
+from editor import Editor, Prompt
+from home import Home
+from moonlight import MoonlightSession
+from visual import Brand, LIGHT_STYLE, STYLE, background, button, font, label
+
+IDLE_SECONDS = 120
+ORIGIN = "http://127.0.0.1:8765"
+
+
+class Launcher(QWidget):
+    def __init__(self, viewer, origin, session_factory, windowed=False):
+        super().__init__()
+        self.setWindowTitle("ThinOS · 远程桌面")
+        self.windowed = windowed
+        if not windowed:
+            self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        self.setMinimumSize(960, 704)
+        self.viewer = viewer
+        self.api = ConfigAPI(origin, self)
+        self.session = session_factory(self)
+        self.stream = MoonlightSession(self)
+        self.active_session = self.session
+        for handler in (self.session, self.stream):
+            handler.status.connect(self.session_status)
+            handler.finished.connect(self.session_finished)
+        self.data = None
+        self.online = False
+        self.busy = self.stopping = False
+        self.admin = None
+        self.editor = None
+        self.unlock_box = self.password_box = None
+        self.destination = None
+        self.first = True
+        self.countdown = None
+        self.backdrop_key = None
+        self.root = QVBoxLayout(self)
+        self.root.setSpacing(12)
+        header = QHBoxLayout()
+        header.addWidget(Brand())
+        header.addStretch()
+        self.service = label("正在同步…", "muted")
+        header.addWidget(self.service)
+        header.addSpacing(15)
+        self.theme_button = button("浅色模式", self.toggle_theme)
+        header.addWidget(self.theme_button)
+        self.unlock_button = button("管理员", self.unlock, glyph="lock")
+        header.addWidget(self.unlock_button)
+        self.root.addLayout(header)
+        self.stack = QStackedWidget()
+        self.home = Home()
+        self.stack.addWidget(self.home)
+        self.root.addWidget(self.stack, 1)
+        self.home.openRequested.connect(self.connect_profile)
+        self.home.adminRequested.connect(self.unlock)
+        self.home.cancelRequested.connect(self.cancel)
+        self.stream.streaming.connect(self.home.set_streaming)
+        self.poll_timer = QTimer(self)
+        self.poll_timer.timeout.connect(self.poll)
+        self.poll_timer.start(3000)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(250)
+        QApplication.instance().installEventFilter(self)
+        self.poll()
+
+    def toggle_theme(self):
+        light = not self.property("light")
+        self.setProperty("light", light)
+        self.setStyleSheet(LIGHT_STYLE if light else STYLE)
+        self.theme_button.setText("深色模式" if light else "浅色模式")
+        self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        margin = max(38, int(self.width()*.061), (self.width()-1560)//2)
+        self.root.setContentsMargins(margin, min(40, self.height()//30), margin, 20)
+
+    def paintEvent(self, event):
+        horizon = 0 if self.editor else self.home.clock.mapTo(self, self.home.clock.rect().bottomLeft()).y() - 18
+        key = (self.size(), self.devicePixelRatioF(), max(horizon, 0), bool(self.property("light")))
+        if key != self.backdrop_key:
+            self.backdrop_key = key
+            self.backdrop = background(*key)
+        with QPainter(self) as painter:
+            painter.drawPixmap(0, 0, self.backdrop)
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if kind in (QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.TouchBegin,
+                    QEvent.Type.Wheel):
+            self.first = False
+            if self.countdown is not None:
+                self.cancel_countdown()
+            if self.editor:
+                if monotonic() >= self.deadline:
+                    self.lock("管理已超时，已锁定")
+                    return True
+                self.deadline = monotonic() + IDLE_SECONDS
+        if kind == QEvent.Type.KeyPress and not QApplication.activeModalWidget():
+            if event.key() == Qt.Key.Key_Escape:
+                self.cancel()
+                return True
+            if not self.editor and event.key() in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
+                self.home.turn(-1 if event.key() == Qt.Key.Key_PageUp else 1)
+                return True
+        return super().eventFilter(obj, event)
+
+    def closeEvent(self, event):
+        if not self.windowed:
+            event.ignore()
+            return
+        QApplication.instance().removeEventFilter(self)
+        self.poll_timer.stop()
+        self.timer.stop()
+        self.api.cancel()
+        self.api.logout(self.admin)
+        self.admin = None
+        if self.busy and not self.stopping:
+            self.active_session.stop()
+        super().closeEvent(event)
+
+    def admin_request(self, token, callback, config=None):
+        # GET also accepts viewers. Check the role on this exact reply before
+        # ConfigAPI's deferred deletion, including during admin polling.
+        def checked(code, data, error):
+            if not error:
+                roles = [bytes(value) for key, value in reply.rawHeaderPairs()
+                         if bytes(key).lower() == b"x-thinos-role"]
+                if roles != [b"admin"]:
+                    callback(403, None, "未确认管理员权限，请重新解锁。")
+                    return
+            callback(code, data, error)
+
+        self.api.request(token, checked, config)
+        reply = self.api.pending
+
+    def poll(self):
+        if self.api.pending is None:
+            if self.admin:
+                self.admin_request(self.admin, self.polled)
+            else:
+                self.api.request(self.viewer, self.polled)
+
+    def polled(self, code, data, error):
+        if error:
+            self.online = False
+            self.service.setText(error)
+            self.cancel_countdown()
+            if self.password_box:
+                self.password_box.reject()
+            if self.data is None:
+                self.home.empty(error)
+            if self.editor and code in (401, 403):
+                self.lock(error)
+            return
+        self.sync(data)
+        if self.first:
+            self.first = False
+            if data["autoConnect"]:
+                self.countdown = monotonic() + data["delay"]
+                self.tick()
+
+    def sync(self, data):
+        self.online = True
+        self.service.setText("配置已同步")
+        if data == self.data:
+            return
+        self.cancel_countdown()
+        if self.password_box and self.destination not in data["profiles"]:
+            self.password_box.reject()
+            self.home.message("桌面配置已更改，请重新选择。")
+        if self.busy and self.stream.profile and self.stream.profile not in data["profiles"]:
+            self.cancel()
+        self.data = data
+        if self.editor:
+            self.editor.stale()
+        else:
+            self.home.configure(data)
+            if not self.busy and not self.password_box:
+                self.home.message()
+            self.update()
+
+    def tick(self):
+        if self.editor:
+            remaining = self.deadline - monotonic()
+            if remaining <= 0:
+                self.lock("管理已超时，已锁定")
+                return
+            self.editor.remaining.setText(f"闲置 {int(remaining)+1} 秒后自动锁定")
+        elif self.countdown is not None:
+            remaining = self.countdown - monotonic()
+            profile = next(p for p in self.data["profiles"] if p["id"] == self.data["defaultId"])
+            if remaining <= 0:
+                self.cancel_countdown()
+                self.connect_profile(profile)
+            else:
+                self.home.message(f"{int(remaining)+1} 秒后连接「{profile['name']}」    Esc 取消", "取消")
+
+    def cancel_countdown(self):
+        if self.countdown is not None:
+            self.countdown = None
+            self.home.message()
+
+    def cancel(self):
+        if self.editor:
+            self.lock()
+        elif self.busy and not self.stopping:
+            self.stopping = True
+            self.home.message("正在断开…")
+            self.active_session.stop()
+        else:
+            self.cancel_countdown()
+
+    def unlock(self):
+        if self.busy or self.editor or self.password_box or self.unlock_box:
+            return
+        self.first = False
+        self.cancel_countdown()
+        box = Prompt(self, "管理员解锁", "解锁后可管理远程桌面和启动设置。", "解锁", "管理员密码", account=True)
+        self.unlock_box = box
+
+        def authenticate(secret):
+            username = box.username.text().strip()
+            if not username:
+                box.fail("请输入管理员用户名")
+                box.username.setFocus()
+                return
+
+            def verified(code, result, error):
+                if self.unlock_box is not box:
+                    return
+                if error:
+                    box.fail(error)
+                    return
+                box.accept()
+                data = result["config"]
+                self.sync(data)
+                self.admin = result["session"]
+                self.deadline = monotonic() + IDLE_SECONDS
+                self.editor = Editor()
+                self.editor.saveRequested.connect(self.save)
+                self.editor.reloadRequested.connect(self.reload)
+                self.editor.lockRequested.connect(self.lock)
+                self.stack.addWidget(self.editor)
+                self.stack.setCurrentWidget(self.editor)
+                self.unlock_button.hide()
+                self.editor.load(data)
+                if not data["profiles"]:
+                    self.editor.add()
+                self.tick()
+                self.update()
+
+            self.api.login(username, secret, verified)
+
+        def dismissed(result):
+            self.unlock_box = None
+            if not result:
+                self.api.cancel()
+            box.deleteLater()
+
+        box.submitted.connect(authenticate)
+        box.finished.connect(dismissed)
+        box.open()
+
+    def reload(self):
+        self.editor.set_busy(True, "正在重新载入…")
+
+        def loaded(code, data, error):
+            if code in (401, 403):
+                self.lock(error)
+            elif error:
+                self.editor.set_busy(False, error)
+            else:
+                self.data = data
+                self.editor.load(data)
+
+        self.admin_request(self.admin, loaded)
+
+    def save(self, draft):
+        self.editor.set_busy(True, "正在保存…")
+
+        def saved(code, data, error):
+            if code in (401, 403):
+                self.lock(error)
+            elif code == 409:
+                self.editor.stale()
+            elif error:
+                self.editor.set_busy(False, error)
+            else:
+                self.data = data
+                self.editor.load(data)
+                self.editor.message.setText("配置已保存。")
+
+        self.admin_request(self.admin, saved, draft)
+
+    def lock(self, message=""):
+        self.api.logout(self.admin)
+        self.admin = None
+        self.api.cancel()
+        editor, self.editor = self.editor, None
+        if editor.stream_panel:
+            editor.stream_panel.reject()
+        if editor.device_panel:
+            editor.device_panel.reject()
+        if editor.confirm:
+            editor.confirm.reject()
+        self.stack.setCurrentWidget(self.home)
+        self.stack.removeWidget(editor)
+        editor.deleteLater()
+        self.unlock_button.show()
+        self.home.configure(self.data)
+        self.home.message(message)
+        self.update()
+        self.poll()
+
+    def connect_profile(self, profile):
+        if self.busy or self.editor or self.password_box or self.unlock_box:
+            return
+        self.cancel_countdown()
+        if not self.online or not self.data or profile not in self.data["profiles"]:
+            self.home.message("请等待配置同步后再连接。")
+            return
+        if "moonlight" in profile:
+            self.active_session = self.stream
+            self.begin_connection("正在连接 Sunshine 主机…")
+            self.stream.start(profile)
+            return
+        self.active_session = self.session
+        self.destination = profile
+        account = (profile["domain"] + "\\" if profile["domain"] else "") + profile["username"]
+        box = Prompt(self, "连接远程桌面",
+                     f"{profile['name']}\n{profile['host']}:{profile['port']}\n{account}",
+                     "连接", "远程密码")
+        self.password_box = box
+
+        def start(secret):
+            box.accept()
+            self.begin_connection("正在连接…")
+            try:
+                self.session.start(dict(profile), secret)
+            except (ValueError, RuntimeError, OSError):
+                self.session_finished("无法启动远程桌面，请检查配置和客户端。")
+
+        def dismissed():
+            self.password_box = None
+            self.destination = None
+            box.deleteLater()
+
+        box.submitted.connect(start)
+        box.finished.connect(dismissed)
+        box.open()
+
+    def begin_connection(self, message):
+        self.busy = True
+        self.home.message(message, "断开连接")
+        self.home.set_busy(True)
+        self.unlock_button.setEnabled(False)
+
+    def session_status(self, text):
+        if self.busy and not self.stopping:
+            self.home.message(text, "断开连接")
+
+    def session_finished(self, text):
+        self.busy = self.stopping = False
+        self.home.set_busy(False)
+        self.unlock_button.setEnabled(True)
+        self.home.message(text or "连接已结束")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="ThinOS 远程桌面")
+    parser.add_argument("--viewer-file", type=Path, required=True)
+    parser.add_argument("--windowed", action="store_true")
+    parser.add_argument("--url", default=ORIGIN)
+    args = parser.parse_args()
+    try:
+        endpoint(args.url)
+        viewer = args.viewer_file.read_text(encoding="ascii").strip()
+        if not valid_token(viewer):
+            raise ValueError()
+    except (OSError, ValueError):
+        parser.error("请检查本机回环地址与只读令牌文件。")
+
+    from session import Session
+    app = QApplication([sys.argv[0]])
+    app.setStyle("Fusion")
+    app.setFont(font(15))
+    app.setStyleSheet(STYLE)
+    window = Launcher(viewer, args.url, Session, args.windowed)
+    if args.windowed:
+        window.resize(1200, 800)
+        window.show()
+    else:
+        window.showFullScreen()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,244 @@
+:root {
+  color-scheme: dark;
+  --base: #070e20;
+  --panel: #0e1b34;
+  --rule: #233755;
+  --blue: #478cff;
+  --text: #f1f6ff;
+  --muted: #abc0e2;
+  --accent: #7ab3ff;
+  --focus: #9bcaff;
+  --control: #142644;
+  --border: #324c70;
+  --hover: #20395e;
+  --field: #09152c;
+  --placeholder: #8699ba;
+  --danger: #ffadaf;
+  --danger-bg: #2a1e32;
+  --danger-border: #613545;
+  --danger-hover: #462334;
+  --error: #ffc28d;
+  --shadow: #02091b40;
+  --veil: #020817bc;
+  font: 15px/1.55 "Segoe UI", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
+  color: var(--text);
+  background: var(--base);
+}
+/* Keep controls and native dialogs on the same palette as the launcher. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --base: #eaf3ff;
+  --panel: #fff;
+  --rule: #c1d4ed;
+  --blue: #2464d7;
+  --text: #142a50;
+  --muted: #435e80;
+  --accent: #1655b9;
+  --focus: #1655b9;
+  --control: #f6faff;
+  --border: #a5bddb;
+  --hover: #dfedff;
+  --field: #f6faff;
+  --placeholder: #546b89;
+  --danger: #a01e31;
+  --danger-bg: #fff2f3;
+  --danger-border: #efb9c3;
+  --danger-hover: #ffdee3;
+  --error: #9c3b13;
+  --shadow: #324e751a;
+  --veil: #142a5066;
+}
+:root[data-theme="light"] body::before { opacity: .22 }
+* { box-sizing: border-box }
+body, h1, h2, p, ol, input { margin: 0 }
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: url('./aurora.svg') center / 100% 100% no-repeat;
+  z-index: -1;
+}
+h1, h2 { font-weight: 600; line-height: 1.4 }
+h1 { font-size: 28px }
+h2 { font-size: 19px }
+svg { flex: none }
+p, bdi, h2, .endpoint { overflow-wrap: anywhere }
+button, input, select { font: inherit; color: inherit }
+button, .brand, .bar, .section-heading, .tools, .actions, .toggle-line, .login-field,
+.desktop-name, .account, .role, .startup h2, .notice, #session-hint, .error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+button, input, select, .login-field {
+  border-radius: 9px;
+  border: 1px solid transparent;
+  min-width: 0;
+}
+button {
+  cursor: pointer;
+  justify-content: center;
+  padding: 0 17px;
+  min-height: 42px;
+  background: none;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.primary { background: #2464d7; border-color: var(--blue); color: white; font-weight: 650 }
+.primary:enabled:hover { background: #205bc4 }
+.secondary { background: var(--control); border-color: var(--border) }
+.secondary:enabled:hover, .icon-button:enabled:hover, .logout:enabled:hover { background: var(--hover); color: var(--text) }
+.danger { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border) }
+.danger:enabled:hover { background: var(--danger-hover) }
+.icon-button { padding: 0; width: 36px; min-height: 36px; color: var(--muted); flex: none }
+.remove:enabled:hover { color: var(--danger); background: var(--danger-hover) }
+:disabled { opacity: .5; cursor: not-allowed }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px }
+input:not(.switch), select, .login-field {
+  padding: 0 13px;
+  height: 45px;
+  width: 100%;
+  background: var(--field);
+  border-color: var(--border);
+}
+input::placeholder { color: var(--placeholder) }
+label { display: block; font-size: 14px; color: var(--text) }
+.hint, #session-hint, .count, .account, .version { color: var(--muted); font-size: 13px }
+.error { color: var(--error); font-size: 14px; margin-top: 10px }
+input[aria-invalid="true"]:not(.switch) { border-color: var(--danger) }
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 18px;
+  box-shadow: 0 20px 56px var(--shadow);
+}
+.brand { font: 650 24px "Segoe UI", sans-serif; letter-spacing: -.7px; gap: 11px }
+.brand img { width: 37px; height: 37px }
+
+/* Keep the login field and its reveal button within one focus ring. */
+.login-page { min-height: 100dvh; display: grid; place-items: center; padding: 80px 20px }
+.login-panel { width: min(432px, 100%); min-width: 0; padding: clamp(24px, 5vw, 44px) }
+.login-panel .brand { margin-bottom: 38px }
+.login-panel h1 + p, .empty p, dialog p:not(.error) { margin-top: 10px; color: var(--muted) }
+.login-panel form { margin: 32px 0 22px }
+.login-field { margin-top: 9px; padding-right: 5px; height: 49px; color: var(--muted) }
+.login-field + label { margin-top: 18px }
+.credentials label { margin-top: 16px }
+.credentials input { margin-top: 7px }
+.login-field:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px #478cff25 }
+.login-field input:not(.switch) { padding: 0; outline: 0; border: 0; background: transparent; color: var(--text) }
+.login-panel .primary { width: 100%; margin-top: 22px; min-height: 46px }
+#session-hint { justify-content: center }
+
+/* Desktop library */
+header { background: var(--base); border-bottom: 1px solid var(--rule) }
+.login-bar { position: absolute; inset: 0 0 auto; background: transparent; border: 0 }
+.login-bar .bar { justify-content: end }
+.theme-toggle { padding: 0 13px; flex: none }
+.wrap { width: min(1160px, 92%); margin-inline: auto }
+.bar { min-height: 80px; gap: 24px }
+.bar .brand { margin-right: auto }
+.role { color: var(--text) }
+.role svg, .startup h2 svg, .notice svg { color: var(--accent) }
+.logout { padding: 0 10px; color: var(--muted) }
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 324px;
+  gap: 26px;
+  align-items: start;
+  padding-block: clamp(28px, 6vh, 76px);
+}
+.banner { grid-column: 1 / -1; padding: 13px 18px; margin: 0; background: var(--danger-bg); border-radius: 10px }
+.section-heading { gap: 14px; margin-bottom: 23px; min-height: 42px }
+.section-heading button { margin-left: auto }
+.count { font-variant-numeric: tabular-nums; white-space: nowrap }
+.empty { display: grid; justify-items: center; align-content: center; min-height: 395px; text-align: center; padding: 32px 20px }
+.illustration img { width: 137px; margin-bottom: 19px }
+.empty button { margin-top: 25px }
+.desktop-list { padding: 0; list-style: none }
+.desktop-list li { display: flex; align-items: center; gap: 20px; padding: 24px }
+.desktop-list li + li { border-top: 1px solid var(--rule) }
+.desktop-list img { width: 64px }
+.details { min-width: 0; flex: 1 }
+.desktop-name h2 { font-size: 18px }
+.badge { flex: none; font-size: 12px; background: var(--hover); color: var(--accent); padding: 2px 8px; border-radius: 6px }
+.endpoint { color: var(--text); margin: 5px 0 3px; font-variant-numeric: tabular-nums }
+.tools { gap: 2px }
+.favorite:disabled { color: var(--accent); opacity: 1; cursor: default }
+
+/* Startup and connection settings */
+.startup { padding: 26px; margin-top: 65px }
+.startup h2 { gap: 11px; padding-bottom: 21px; border-bottom: 1px solid var(--rule) }
+.startup-fields > label { margin-top: 21px }
+.select-box { position: relative; margin-top: 9px }
+select { appearance: none; padding-right: 37px; text-overflow: ellipsis; cursor: pointer }
+.select-box svg { position: absolute; right: 14px; top: 15px; pointer-events: none }
+.toggle-line { justify-content: space-between; margin-top: 17px }
+.hint { margin-top: 9px }
+.switch {
+  appearance: none;
+  width: 42px;
+  height: 24px;
+  border-radius: 20px;
+  background: #485c7e;
+  cursor: pointer;
+  padding: 2px;
+}
+.switch::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: white }
+.switch:checked { background: var(--blue) }
+.switch:checked::before { transform: translateX(18px) }
+.actions { margin-top: 26px; justify-content: end; gap: 12px }
+.startup .actions button { flex: 1 }
+dialog.panel { width: min(510px, 94%); max-height: 94dvh; color: inherit; background: var(--panel); padding: 28px }
+dialog::backdrop { background: var(--veil) }
+body:has(dialog[open]) { overflow: hidden }
+.protocol-field, .stream-app { margin: 16px 0 12px }
+.protocol-field select, .stream-app input, .stream-grid input:not(.switch), .stream-grid select { margin-top: 6px }
+.stream-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px }
+.stream-grid.options { border-top: 1px solid var(--rule); margin-top: 18px; padding-top: 12px }
+.stream-grid .toggle-line { margin: 0; font-size: 14px }
+@media (max-width: 410px) { .stream-grid.options { grid-template-columns: 1fr } }
+.fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(92px, 1fr); gap: 16px }
+.fields .name { grid-column: 1 / -1 }
+.fields input { display: block; margin-top: 7px }
+.fields .error { font-size: 13px; margin-top: 5px }
+.notice { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); background: var(--control); border: 1px solid var(--border); padding: 12px 20px; border-radius: 12px; white-space: nowrap }
+@media (prefers-reduced-motion: no-preference) {
+  .spin { animation: turn 1s linear infinite }
+  .switch::before { transition: transform .15s }
+}
+@keyframes turn { to { transform: rotate(360deg) } }
+@media (max-width: 960px) {
+  .workspace { grid-template-columns: minmax(0, 1fr) 288px; gap: 18px }
+  .desktop-list li { flex-wrap: wrap; gap: 12px; padding: 18px }
+  .tools { width: 100%; justify-content: end; gap: 9px }
+  .startup { padding: 20px }
+}
+@media (max-width: 760px) {
+  .workspace { grid-template-columns: minmax(0, 1fr) }
+  .bar { gap: 12px; min-height: 65px }
+  .version { display: none }
+  .bar .brand { font-size: 21px; gap: 5px }
+  .bar .brand img { width: 30px }
+  .startup { margin: 0 }
+  .empty { min-height: 316px }
+  .section-heading { gap: 8px; margin-bottom: 15px }
+  .section-heading button { padding: 0 10px }
+  .section-heading h1 { font-size: 22px }
+  .desktop-list img { width: 46px }
+  .tools { justify-content: space-between; gap: 0 }
+  dialog.panel { padding: 18px }
+  .fields { gap: 12px }
+}
+@media (max-width: 520px) {
+  header:not(.login-bar) .theme-toggle span { display: none }
+  .theme-toggle { padding-inline: 11px }
+  .bar { gap: 6px; flex-wrap: wrap }
+  .logout { padding-inline: 4px }
+}
+@media (max-width: 390px) {
+  .role { display: none }
+  .section-heading { flex-wrap: wrap }
+  .fields { grid-template-columns: minmax(0, 1fr) }
+  .login-page { padding-inline: 10px }
+}

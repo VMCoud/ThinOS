@@ -1,0 +1,9 @@
+/.session-review/
+ThinOS-evidence/
+__pycache__/
+*.py[cod]
+node_modules/
+dist/
+/release/
+*.iso
+*.iso.sha256

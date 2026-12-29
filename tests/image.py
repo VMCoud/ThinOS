@@ -1,0 +1,82 @@
+"""Verify installer inputs and kiosk policy without touching the host OS."""
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy"))
+import image
+import kiosk
+
+
+class ImageTests(unittest.TestCase):
+    def test_menus_and_integrity(self):
+        with TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / "grub.cfg").write_text("menuentry 'Install' {}\n")
+            (work / "grub.cfg").chmod(0o444)
+            (work / "txt.cfg").write_text("label install\n")
+            (work / "md5sum.txt").write_text("0" * 32 + "  ./boot/grub/grub.cfg\n")
+            archive = work / "release.tgz"
+            archive.write_bytes(b"release")
+            files = image.customize(work, archive)
+            manifest = files["md5sum.txt"].read_text()
+            self.assertEqual(manifest.count("./boot/grub/grub.cfg"), 1)
+            for name in ("boot/grub/grub.cfg", "isolinux/txt.cfg"):
+                self.assertIn("file=/cdrom/thinos.cfg", files[name].read_text())
+                self.assertIn(image.digest(files[name], "md5"), manifest)
+            self.assertIn("label install", files["isolinux/txt.cfg"].read_text())
+            self.assertIn("menuentry 'Install'", files["boot/grub/grub.cfg"].read_text())
+            self.assertIn("/cdrom/thinos.tgz", image.PRESEED)
+            for dependency in ("avahi-utils", "libsdl2-2.0-0", "libavcodec61", "libopus0", "libtinyxml2-11", "mesa-va-drivers"):
+                self.assertIn(dependency, image.PRESEED)
+            self.assertNotIn("partman", image.PRESEED)
+            self.assertNotIn("passwd/", image.PRESEED)
+
+    def test_separate_identities(self):
+        self.assertNotEqual(kiosk.SERVER, kiosk.PANEL)
+        self.assertIn("StateDirectoryMode=0700", kiosk.SERVICE)
+        self.assertIn("User=" + kiosk.SERVER, kiosk.SERVICE)
+        self.assertNotIn("admin.token", kiosk.SERVICE)
+        self.assertIn("--autologin " + kiosk.PANEL, kiosk.AUTOLOGIN)
+
+    def test_wrong_media_rejected(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            base = directory / "other.iso"
+            base.write_bytes(b"wrong")
+            with self.assertRaises(ValueError):
+                image.build(base, directory, "unused")
+            self.assertFalse((directory / image.ISO).exists())
+
+    def test_enable_and_disable_in_fixture(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            unit, getty = root / "thinos.service", root / "autologin.conf"
+            files = {unit: kiosk.SERVICE, getty: kiosk.AUTOLOGIN}
+            with patch.multiple(kiosk, ROOT=root, SCRIPT=Path(kiosk.__file__).resolve(),
+                                UNIT=unit, GETTY=getty, FILES=files), \
+                    patch.object(os, "getuid", return_value=0, create=True), \
+                    patch.object(os.path, "lexists", return_value=False), \
+                    patch.object(os, "access", return_value=True), \
+                    patch.object(kiosk, "account", return_value=None), \
+                    patch.object(kiosk.subprocess, "run") as run, \
+                    patch.object(kiosk, "verify_installation"):
+
+                kiosk.configure(True)
+                self.assertEqual(getty.read_text(), kiosk.AUTOLOGIN)
+                with self.assertRaises(SystemExit):
+                    getty.write_text("different")
+                    kiosk.configure(False)
+                self.assertTrue(unit.exists())
+                getty.write_text(kiosk.AUTOLOGIN)
+                kiosk.configure(False)
+                self.assertFalse(getty.exists())
+                self.assertFalse(unit.exists())
+                self.assertTrue(run.called)
+
+
+if __name__ == "__main__":
+    unittest.main()

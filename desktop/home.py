@@ -1,0 +1,215 @@
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtWidgets import (
+    QFrame, QGridLayout, QHBoxLayout, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+)
+
+from moonlight_host import HostProbe
+from visual import Card, Clock, EmptyArt, button, label
+
+
+class Home(QWidget):
+    openRequested = Signal(dict)
+    adminRequested = Signal()
+    cancelRequested = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.profiles = []
+        self.streaming_id = ""
+        self.default = ""
+        self.cards = []
+        self.page = 0
+        self.columns = 3
+        self.rows = 1
+        self.busy = False
+        self.selected_id = None
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(13)
+        self.clock = Clock()
+        root.addWidget(self.clock)
+        row = QHBoxLayout()
+        row.addWidget(label("远程桌面", "title"))
+        row.addStretch()
+        self.prev = button("", lambda: self.turn(-1), glyph="prev")
+        self.next = button("", lambda: self.turn(1), glyph="next")
+        self.prev.setAccessibleName("上一页")
+        self.next.setAccessibleName("下一页")
+        self.indicator = label("", "muted")
+        row.addWidget(self.prev)
+        row.addWidget(self.indicator)
+        row.addWidget(self.next)
+        root.addLayout(row)
+        self.stack = QStackedWidget()
+        self.gallery = QWidget()
+        self.grid = QGridLayout(self.gallery)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(15)
+        self.stack.addWidget(self.gallery)
+        panel = QFrame()
+        panel.setObjectName("panel")
+        empty = QHBoxLayout(panel)
+        empty.setSpacing(26)
+        empty.addStretch()
+        empty.addWidget(EmptyArt())
+        info = QVBoxLayout()
+        info.setSpacing(10)
+        info.addStretch()
+        self.empty_title = label("正在读取配置…", "title")
+        self.empty_detail = label("", "muted")
+        info.addWidget(self.empty_title)
+        info.addWidget(self.empty_detail)
+        self.create = button("添加桌面", self.adminRequested.emit, "primary", "add")
+        self.create.hide()
+        info.addSpacing(7)
+        info.addWidget(self.create, 0, Qt.AlignmentFlag.AlignLeft)
+        info.addStretch()
+        empty.addLayout(info)
+        empty.addStretch()
+        self.stack.addWidget(panel)
+        self.stack.setCurrentIndex(1)
+        root.addWidget(self.stack, 1)
+        footer = QHBoxLayout()
+        self.note = label("", "muted")
+        self.note.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.note.setWordWrap(True)
+        footer.addWidget(self.note, 1)
+        self.manage_hint = label("管理员可拖动排序、复制桌面和设置设备", "muted")
+        self.manage_hint.hide()
+        footer.addWidget(self.manage_hint)
+        self.action = button("取消", self.cancelRequested.emit)
+        self.action.hide()
+        footer.addWidget(self.action)
+        self.note.setFixedHeight(50)
+        root.addLayout(footer)
+
+    def message(self, text="", action=""):
+        self.note.setText(text or ("方向键  选择桌面        Enter  连接        Esc  取消" if self.cards else ""))
+        self.manage_hint.setVisible(bool(self.cards) and not text and not action)
+        self.action.setText(action)
+        self.action.setVisible(bool(action))
+
+    def empty(self, error=""):
+        self.empty_title.setText("暂时无法读取桌面" if error else "还没有远程桌面")
+        self.empty_detail.setText(error + "，正在重试。" if error else "管理员解锁后可添加 RDP 桌面或 Moonlight 串流。")
+        self.create.setVisible(not error)
+
+    def configure(self, data):
+        if self.cards and self.profiles == data["profiles"] and self.default == data["defaultId"]:
+            return
+        self.profiles = data["profiles"]
+        self.default = data["defaultId"]
+        self.empty()
+        self.stack.setCurrentIndex(0 if self.profiles else 1)
+        ids = {profile["id"] for profile in self.profiles}
+        self.reflow(self.selected_id if self.selected_id in ids else self.default, force=True)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.reflow()
+
+    @property
+    def capacity(self):
+        return self.columns * self.rows
+
+    def reflow(self, target=None, force=False):
+        columns = min(max(1, len(self.profiles)), 4 if self.width() >= 1260 else 3)
+        rows = 2 if len(self.profiles) > columns else 1
+        height = self.height()
+        self.clock.setFixedHeight(max(140, round(height * (.34 if rows == 2 else .48))))
+        if not force and (columns, rows) == (self.columns, self.rows):
+            return
+        start = self.page*self.capacity
+        self.rows, self.columns = rows, columns
+        if not force:
+            target = self.selected_id
+        pos = next((n for n, item in enumerate(self.profiles) if item["id"] == target), start)
+        if pos >= len(self.profiles):
+            pos = 0
+        self.page = pos // self.capacity
+        self.render(pos % self.capacity)
+
+    def render(self, focus_index):
+        for card in self.cards:
+            if card.probe:
+                card.probe.stop()
+            self.grid.removeWidget(card)
+            card.hide()
+            card.deleteLater()
+        self.cards.clear()
+        start = self.page*self.capacity
+        pages = (len(self.profiles)+self.capacity-1)//self.capacity
+        for widget in (self.prev, self.next, self.indicator):
+            widget.setVisible(pages > 1)
+        self.prev.setEnabled(self.page > 0 and not self.busy)
+        self.next.setEnabled(self.page+1 < pages and not self.busy)
+        self.indicator.setText(f"  {self.page+1} / {pages}  ")
+        for i in range(4):
+            self.grid.setColumnStretch(i, int(i < self.columns))
+        for i in range(2):
+            self.grid.setRowStretch(i, int(i < self.rows))
+        for i, profile in enumerate(self.profiles[start:start+self.capacity]):
+            card = Card(profile, profile["id"] == self.default)
+            if "moonlight" in profile:
+                card.probe = HostProbe(card, profile["host"])
+                card.probe.changed.connect(card.set_status)
+                card.streaming = profile["id"] == self.streaming_id
+            card.installEventFilter(self)
+            card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            card.clicked.connect(lambda checked=False, p=profile: self.openRequested.emit(p))
+            card.moveRequested.connect(lambda dx, dy, index=i: self.move_card(index, dx, dy))
+            self.grid.addWidget(card, i//self.columns, i%self.columns)
+            self.cards.append(card)
+            card.show()
+        if self.cards:
+            selected = self.cards[min(focus_index, len(self.cards)-1)]
+            self.selected_id = selected.profile["id"]
+            if not self.busy:
+                selected.setFocus()
+        else:
+            self.selected_id = None
+
+    def eventFilter(self, obj, event):
+        if not self.busy and event.type() == QEvent.Type.FocusIn and obj in self.cards:
+            self.selected_id = obj.profile["id"]
+        return super().eventFilter(obj, event)
+
+    def selected_slot(self):
+        return next((i for i, card in enumerate(self.cards)
+                     if card.profile["id"] == self.selected_id), 0)
+
+    def set_streaming(self, profile_id):
+        self.streaming_id = profile_id
+        for card in self.cards:
+            if card.probe:
+                card.streaming = card.profile["id"] == profile_id
+                card.update()
+
+    def set_busy(self, busy):
+        self.busy = busy
+        self.gallery.setEnabled(not busy)
+        self.prev.setEnabled(not busy and self.page > 0)
+        self.next.setEnabled(not busy and (self.page+1)*self.capacity < len(self.profiles))
+        if busy:
+            self.action.setFocus()
+        elif self.cards:
+            self.cards[self.selected_slot()].setFocus()
+
+    def turn(self, delta):
+        page = self.page + delta
+        if not self.busy and 0 <= page*self.capacity < len(self.profiles):
+            self.page = page
+            self.render(self.selected_slot())
+
+    def move_card(self, index, dx, dy):
+        pos = self.page*self.capacity + index + dx + dy*self.columns
+        if not 0 <= pos < len(self.profiles):
+            return
+        page, offset = divmod(pos, self.capacity)
+        if page != self.page:
+            self.page = page
+            self.render(offset)
+        else:
+            self.cards[offset].setFocus(Qt.FocusReason.TabFocusReason)

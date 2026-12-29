@@ -1,0 +1,86 @@
+name: Build ThinOS ISO
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  iso:
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Debian build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git golang-go python3 xorriso \
+            build-essential cmake pkg-config libsdl2-dev libva-dev libavcodec-dev \
+            libavutil-dev libswscale-dev libopus-dev libssl-dev libcurl4-openssl-dev libtinyxml2-dev
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test and build server
+        working-directory: server
+        run: |
+          mkdir ../release
+          go test ./...
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../release/thinosd .
+
+      - name: Test and build web UI
+        working-directory: web
+        run: |
+          npm ci
+          node --test test/config.test.js
+          npm run build
+
+      - name: Test packaging and installer
+        run: |
+          python3 -I -B tests/release.py -v
+          python3 -I -B tests/image.py -v
+
+      - name: Build and test streaming engine
+        run: |
+          curl -fL --retry 3 -o release/MoonlightSrc.tar.gz \
+            https://github.com/moonlight-stream/moonlight-qt/releases/download/v6.2.0/MoonlightSrc-6.2.0.tar.gz
+          sh deploy/build-stream.sh release
+
+      - name: Package and verify application
+        run: |
+          python3 -I -B deploy/package.py release
+          cd release
+          sha256sum -c SHA256SUMS
+
+      - name: Build and verify BIOS and UEFI image
+        run: |
+          base=debian-13.8.0-amd64-netinst.iso
+          mirror=https://cdimage.debian.org
+          curl -fL --retry 3 -o "$base" "$mirror/debian-cd/current/amd64/iso-cd/$base" ||
+            curl -fL --retry 3 -o "$base" "$mirror/cdimage/archive/13.8.0/amd64/iso-cd/$base"
+          python3 -I -B deploy/image.py "$base" release
+          cd release
+          sha256sum -c ThinOS-13.8-amd64-netinst.iso.sha256
+
+      - name: Upload installer and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThinOS-13.8-amd64-netinst
+          path: |
+            release/ThinOS-13.8-amd64-netinst.iso
+            release/ThinOS-13.8-amd64-netinst.iso.sha256
+          compression-level: 0
+          if-no-files-found: error

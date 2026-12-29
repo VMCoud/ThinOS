@@ -1,0 +1,136 @@
+#!/usr/bin/python3 -I
+"""ThinOS Linux persistent user session; no system services or login changes."""
+import argparse
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+STATE = Path.home() / ".local/share/thinos"
+ADDR = ("127.0.0.1", 8765)
+
+
+def listening(pid):
+    # Don't give Qt a token until our own server owns the loopback listener.
+    fds = Path(f"/proc/{pid}/fd")
+    try:
+        sockets = {os.readlink(p) for p in fds.iterdir()}
+        for line in Path("/proc/net/tcp").read_text().splitlines()[1:]:
+            row = line.split()
+            if (row[1] == "0100007F:%04X" % ADDR[1] and row[3] == "0A"
+                    and f"socket:[{row[9]}]" in sockets):
+                return True
+    except FileNotFoundError:
+        pass
+    return False
+
+
+def shutdown(children):
+    def send(proc, sig):
+        proc.poll()  # Reap a dead leader, but still check its descendants.
+        try:
+            os.killpg(proc.pid, sig)
+            return True
+        except ProcessLookupError:
+            return False
+
+    groups = [p for p in reversed(children) if send(p, signal.SIGTERM)]
+    deadline = time.monotonic() + 3
+    while groups and time.monotonic() < deadline:
+        time.sleep(.05)
+        groups = [p for p in groups if send(p, 0)]
+    for proc in groups:
+        send(proc, signal.SIGKILL)
+    for proc in children:
+        proc.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="ThinOS 持久化启动")
+    parser.add_argument("--windowed", action="store_true")
+    parser.add_argument("--openbox", action="store_true", help="仅用于新 X 会话")
+    parser.add_argument("--server-only", action="store_true", help="仅启动管理后台")
+    args = parser.parse_args()
+    if os.getuid() == 0:
+        parser.error("请用普通用户启动")
+    if not args.server_only and not os.getenv("DISPLAY"):
+        parser.error("未找到 X11 显示器，请从本地控制台使用 startx")
+    os.umask(0o077)
+    import fcntl
+    with open(__file__, "rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if ROOT.name.endswith(".disabled") or not os.path.samestat(os.fstat(lock.fileno()), os.stat(__file__)):
+            parser.error("安装目录已停用或已更换")
+        return run(args, parser)
+
+
+def run(args, parser):
+    os.chdir(ROOT)
+    if STATE.resolve().is_relative_to((ROOT / "web/dist").resolve()):
+        parser.error("配置不能保存在 Web 目录中")
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(ADDR)
+    children = []
+    pending = None
+
+    def checkpoint():
+        if pending is not None:
+            raise SystemExit(128 + pending)
+
+    def spawn(*cmd):
+        checkpoint()
+        proc = subprocess.Popen(cmd, start_new_session=True)
+        children.append(proc)
+        checkpoint()
+        return proc
+
+    def stop(sig, frame):
+        nonlocal pending
+        pending = sig
+
+    signals = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+    for sig in signals:
+        signal.signal(sig, stop)
+    try:
+        server = spawn("./thinosd", "-state", STATE, "-web", "web/dist")
+        for _ in range(100):
+            checkpoint()
+            if server.poll() is not None:
+                sys.exit("配置服务启动失败")
+            if listening(server.pid):
+                break
+            time.sleep(.1)
+        else:
+            sys.exit("未能确认本机配置服务，已停止")
+        if args.server_only:
+            while server.poll() is None:
+                checkpoint()
+                time.sleep(.2)
+            return server.returncode
+        if args.openbox:
+            spawn("openbox", "--sm-disable")
+        os.environ["QT_QPA_PLATFORM"] = "xcb"
+        qt = spawn(sys.executable, "-I", "-B", "desktop/main.py", "--viewer-file",
+                   STATE / "viewer.token", *(["--windowed"] if args.windowed else []))
+        while qt.poll() is None:
+            checkpoint()
+            if any(p.poll() is not None for p in children[:-1]):
+                sys.exit("配置服务或窗口管理器已退出")
+            time.sleep(.5)
+        return qt.returncode
+    finally:
+        for sig in signals:
+            signal.signal(sig, signal.SIG_IGN)
+        shutdown(children)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except OSError as exc:
+        sys.exit(f"启动失败，请检查依赖、目录权限和端口 8765：{exc}")
