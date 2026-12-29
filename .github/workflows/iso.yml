@@ -39,7 +39,7 @@ jobs:
         run: |
           mkdir ../release
           go test ./...
-          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ../release/thinosd .
+          CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w" -o ../release/thinosd .
 
       - name: Test and build web UI
         working-directory: web
