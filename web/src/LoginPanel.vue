@@ -19,7 +19,7 @@ function submit() {
 <template>
   <main class="login-page">
     <section class="login-panel panel">
-      <div class="brand"><img src="/favicon.svg" alt="">ThinOS</div>
+      <div class="brand"><img src="/favicon.svg" alt="" width="60" height="60">ThinOS</div>
       <h1>管理员登录</h1>
       <p>{{ fleet ? '登录 ThinOS 集中管理中心' : '管理此设备的远程桌面和启动设置' }}</p>
       <form @submit.prevent="submit">

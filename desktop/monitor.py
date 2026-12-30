@@ -5,12 +5,12 @@ from shutil import disk_usage
 from time import monotonic
 
 from PySide6.QtCore import QTimer, QPointF
-from PySide6.QtGui import QPainter, QPen, QColor, QPolygonF
+from PySide6.QtGui import QPainter, QColor, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from peripherals import read
 from settings import Controls
-from visual import colors, label
+from visual import colors, label, stroke
 
 
 def memory(text):
@@ -84,19 +84,24 @@ class Trend(QWidget):
             painter.setRenderHint(QPainter.Antialiasing)
             theme = colors(self.palette().windowText().color().lightness() < 128)
             painter.setPen(QColor(theme["rule"]))
+            painter.setBrush(QColor(theme["field"]))
+            painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 8, 8)
+            painter.translate(8, 7)
+            painter.setBrush(QColor("transparent"))
+            width, height = self.width() - 16, self.height() - 14
             for i in range(5):
-                y = (self.height() - 2) * i // 4
-                painter.drawLine(0, y, self.width(), y)
+                y = (height - 2) * i // 4
+                painter.drawLine(0, y, width, y)
             for index, color in enumerate((theme["accent"], theme["teal"])):
-                painter.setPen(QPen(QColor(color), 2))
+                painter.setPen(stroke(color, 2))
                 points = QPolygonF()
                 for i, sample in enumerate(self.samples):
                     if sample[index] is None:
                         painter.drawPolyline(points)
                         points.clear()
                         continue
-                    points.append(QPointF(i * self.width() / 59,
-                                          1 + (self.height() - 3) * (1 - sample[index] / 100)))
+                    points.append(QPointF(i * width / 59,
+                                          1 + (height - 3) * (1 - sample[index] / 100)))
                 painter.drawPolyline(points)
 
 

@@ -1,0 +1,98 @@
+--- a/app/src/options.h
++++ b/app/src/options.h
+@@ -250,6 +250,7 @@
+ 
+ enum sc_render_fit {
+     SC_RENDER_FIT_AUTO,
++    SC_RENDER_FIT_ADAPTIVE,
+     SC_RENDER_FIT_LETTERBOX,
+     SC_RENDER_FIT_STRETCHED,
+     SC_RENDER_FIT_UNSCALED,
+--- a/app/src/cli.c
++++ b/app/src/cli.c
+@@ -840,8 +840,10 @@
+         .argdesc = "mode",
+         .text = "Set the render-fit mode to configure how the rendering fits "
+                 "the window.\n"
+-                "Possible values are \"letterbox\", \"stretched\" and "
++                "Possible values are \"auto\", \"letterbox\", \"stretched\" and "
+                 "\"unscaled\".\n"
++                "\"auto\": stretch landscape video and center portrait "
++                "video at its original aspect ratio.\n"
+                 "\"letterbox\": preserve the aspect ratio and fit the window "
+                 "as best as possible (black bars are added either at the top "
+                 "and bottom or at the sides if needed).\n"
+@@ -2495,6 +2497,11 @@
+ 
+ static bool
+ parse_render_fit(const char *optarg, enum sc_render_fit *mode) {
++    if (!strcmp(optarg, "auto")) {
++        *mode = SC_RENDER_FIT_ADAPTIVE;
++        return true;
++    }
++
+     if (!strcmp(optarg, "letterbox")) {
+         *mode = SC_RENDER_FIT_LETTERBOX;
+         return true;
+@@ -2510,7 +2517,7 @@
+         return true;
+     }
+ 
+-    LOGE("Unsupported render-fit: %s (expected letterbox, stretched or "
++    LOGE("Unsupported render-fit: %s (expected auto, letterbox, stretched or "
+          "unscaled)", optarg);
+     return false;
+ }
+--- a/app/src/screen.c
++++ b/app/src/screen.c
+@@ -268,11 +268,22 @@
+     }
+ }
+ 
++static enum sc_render_fit
++sc_screen_effective_fit(const struct sc_screen *screen) {
++    if (screen->render_fit != SC_RENDER_FIT_ADAPTIVE) {
++        return screen->render_fit;
++    }
++
++    // content_size accounts for both frame changes and local rotation.
++    return screen->content_size.width > screen->content_size.height
++         ? SC_RENDER_FIT_STRETCHED : SC_RENDER_FIT_LETTERBOX;
++}
++
+ static void
+ sc_screen_update_content_rect(struct sc_screen *screen) {
+     struct sc_size window_size = sc_screen_get_window_size(screen);
+     compute_content_rect(window_size, screen->content_size,
+-                         screen->is_icon_active, screen->render_fit,
++                         screen->is_icon_active, sc_screen_effective_fit(screen),
+                          &screen->rect);
+ }
+ 
+@@ -1119,14 +1130,15 @@
+         return;
+     }
+ 
+-    if (screen->render_fit == SC_RENDER_FIT_STRETCHED) {
++    enum sc_render_fit fit = sc_screen_effective_fit(screen);
++    if (fit == SC_RENDER_FIT_STRETCHED) {
+         // nothing to do
+         return;
+     }
+ 
+     struct sc_size window_size = sc_screen_get_window_size(screen);
+ 
+-    if (screen->render_fit == SC_RENDER_FIT_UNSCALED) {
++    if (fit == SC_RENDER_FIT_UNSCALED) {
+         struct sc_size content_size = screen->content_size;
+         set_aspect_ratio(screen, content_size);
+         sc_screen_set_window_size(screen, content_size);
+@@ -1156,7 +1168,7 @@
+         return;
+     }
+ 
+-    assert(screen->render_fit == SC_RENDER_FIT_LETTERBOX);
++    assert(fit == SC_RENDER_FIT_LETTERBOX);
+ 
+     struct sc_size optimal_size =
+         sc_screen_get_optimal_size(screen, window_size, screen->content_size,

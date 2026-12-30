@@ -8,14 +8,16 @@ extern "C" {
 Renderer::Renderer(const Options& options)
     : width(options.config.width), height(options.config.height) {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+    // SDL can recreate the native window while choosing a renderer. Map only the final one.
     window.reset(SDL_CreateWindow("ThinOS", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                  width, height, SDL_WINDOW_FULLSCREEN_DESKTOP));
+                                  width, height, SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_HIDDEN));
     if (!window) throw Failure(71, "Window unavailable");
     int flags = options.vsync ? SDL_RENDERER_PRESENTVSYNC : 0;
     device.reset(SDL_CreateRenderer(window.get(), -1, SDL_RENDERER_ACCELERATED | flags));
     if (!device) device.reset(SDL_CreateRenderer(window.get(), -1, SDL_RENDERER_SOFTWARE));
     if (!device) throw Failure(71, "Renderer unavailable");
     SDL_SetYUVConversionMode(SDL_YUV_CONVERSION_BT709);
+    SDL_ShowWindow(window.get());
     SDL_RenderClear(device.get());
     SDL_RenderPresent(device.get());
     SDL_ShowCursor(SDL_DISABLE);

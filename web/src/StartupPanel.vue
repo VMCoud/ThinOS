@@ -14,7 +14,7 @@ defineEmits(['update', 'save', 'reset'])
 
 <template>
   <form id="startup" class="panel startup" @submit.prevent="$emit('save')">
-    <h2><Power :size="21" />启动设置</h2>
+    <h2><span class="category-icon"><Power :size="16" aria-hidden="true" /></span>启动设置</h2>
     <div class="startup-fields">
       <label for="default">默认桌面</label>
       <div class="select-box">

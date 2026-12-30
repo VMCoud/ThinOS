@@ -25,13 +25,14 @@ func (p *DevicePolicy) UnmarshalJSON(data []byte) error {
 	return err
 }
 
-func decodeSwitches(data []byte, keys []string) (map[string]bool, error) {
+func decodeSwitches(data []byte, keys []string, defaultOn ...string) (map[string]bool, error) {
 	fields := make(map[string]any, len(keys))
 	values := make([]bool, len(keys))
 	for i, key := range keys {
+		values[i] = slices.Contains(defaultOn, key)
 		fields[key] = &values[i]
 	}
-	if err := object(data, fields); err != nil {
+	if err := object(data, fields, defaultOn...); err != nil {
 		return nil, err
 	}
 	policy := make(map[string]bool, len(keys))
@@ -44,7 +45,7 @@ func decodeSwitches(data []byte, keys []string) (map[string]bool, error) {
 type SecurityPolicy map[string]bool
 
 func (p *SecurityPolicy) UnmarshalJSON(data []byte) error {
-	values, err := decodeSwitches(data, []string{"storage", "usb", "clipboard", "files", "microphone", "camera", "printer", "hardware", "monitor", "peripherals", "preview", "printing"})
+	values, err := decodeSwitches(data, []string{"storage", "usb", "clipboard", "files", "microphone", "camera", "printer", "hardware", "monitor", "peripherals", "preview", "printing", "scrcpy"}, "scrcpy")
 	if err == nil {
 		*p = values
 	}

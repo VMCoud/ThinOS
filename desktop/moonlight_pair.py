@@ -2,7 +2,7 @@
 import re
 
 from PySide6.QtCore import QProcess, QTimer, Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
                                QSizePolicy, QSpinBox, QVBoxLayout)
 
 from config_api import valid_host
@@ -10,7 +10,7 @@ from moonlight_discovery import HostPicker
 from moonlight_library import Library
 from moonlight_settings import (CODECS, DECODERS, ERRORS, LIMITS, PRESETS, client, environment,
                                 preset, valid_app, validate)
-from visual import button, label
+from visual import Sheet, button, label
 
 
 def applications(output):
@@ -20,7 +20,7 @@ def applications(output):
     return list(dict.fromkeys(names))
 
 
-class StreamDialog(QDialog):
+class StreamDialog(Sheet):
     def __init__(self, parent, host, options):
         super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
         self.setWindowTitle("Moonlight 串流")
@@ -54,10 +54,13 @@ class StreamDialog(QDialog):
         row.addWidget(self.pair)
         row.addWidget(self.refresh)
         layout.addLayout(row)
-        grid = QGridLayout()
+        group = QFrame()
+        group.setObjectName("deviceGroup")
+        layout.addWidget(group)
+        grid = QGridLayout(group)
+        grid.setContentsMargins(14, 12, 14, 12)
         grid.setHorizontalSpacing(14)
         grid.setVerticalSpacing(9)
-        layout.addLayout(grid)
         self.preset = QComboBox()
         self.preset.addItems([*PRESETS, "自定义"])
         grid.addWidget(label("性能模式"), 0, 0)

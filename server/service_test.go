@@ -39,10 +39,24 @@ func TestPeripheralConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !c.SecurityPolicy["scrcpy"] {
+		t.Fatal("legacy policy should default to Android control")
+	}
+	disabled := strings.Replace(raw, policy, `{"scrcpy":false,`+policy[1:], 1)
+	restricted, err := parseConfig([]byte(disabled))
+	if err != nil || restricted.SecurityPolicy["scrcpy"] {
+		t.Fatal("explicit Android restriction lost", err)
+	}
+	enabled := strings.Replace(raw, policy, `{"scrcpy":true,`+policy[1:], 1)
+	updated, err := parseConfig([]byte(enabled))
+	if err != nil || !updated.SecurityPolicy["scrcpy"] {
+		t.Fatal("Android control permission missing", err)
+	}
 	if !strings.Contains(encode(t, c), "1234:abcd") {
 		t.Fatal("lost redirect")
 	}
 	for _, bad := range []string{
+		strings.Replace(enabled, `"scrcpy":true`, `"scrcpy":1`, 1),
 		strings.Replace(raw, "1234:abcd", "auto", 1),
 		strings.Replace(raw, "true", "null", 1),
 		strings.Replace(raw, redirect, "{}", 1),

@@ -37,6 +37,8 @@ def check_theme(page, surface, mode):
     assert panel.evaluate("el => getComputedStyle(el).backgroundColor") == expected
     assert panel.evaluate("el => getComputedStyle(el).colorScheme") == mode
     assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
+    assert panel.locator("button:visible").evaluate_all(
+        "buttons => buttons.every(b => b.scrollWidth <= b.clientWidth)")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
@@ -113,6 +115,7 @@ def run(state, port, browser, admin):
     window.resize(1920, 1080)
     window.show()
     wait(lambda: window.online)
+    assert window.home.phone_button.isVisible() and window.home.phone_button.isEnabled()
     seat = (state / "seat.token").read_text().strip()
     assert seat != viewer
     window.remote = RemoteControl(window, seat)
@@ -128,7 +131,7 @@ def run(state, port, browser, admin):
                    username="alice", port=3389, domain="", audio=True, clipboard=False)
     from device_policy import DEFAULTS, SECURITY
     policy = DEFAULTS | {"audio": False, "input": True}
-    restrictions = SECURITY | {"printer": True, "clipboard": False}
+    restrictions = SECURITY | {"printer": True, "clipboard": False, "scrcpy": False}
     window.save(dict(window.data, profiles=[profile], devicePolicy=policy, securityPolicy=restrictions))
     wait(lambda: window.data["revision"] == 2)
     window.lock()
@@ -140,6 +143,7 @@ def run(state, port, browser, admin):
     assert window.data["revision"] == 3 and not window.data["autoConnect"]
     assert window.data["devicePolicy"] == policy
     assert window.data["securityPolicy"] == restrictions
+    assert window.home.phone_button.isHidden()
     print("PASS Web → Qt: revision 3, default without autoconnect")
     wait(lambda: any(c.isVisible() and c.default and c.profile == profile
                      for c in window.findChildren(Card)))

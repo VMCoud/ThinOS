@@ -1,6 +1,7 @@
 """Exercise the release CLI under -O, using only disposable fixtures."""
 from pathlib import Path
 import hashlib
+import io
 import runpy
 import subprocess
 import sys
@@ -33,12 +34,23 @@ class ReleaseTest(unittest.TestCase):
             self.write("web/dist/assets/" + asset, b"fixture")
         self.elf(62)
         self.write("release/thinos-stream", (self.out / "thinosd").read_bytes())
+        self.write("release/scrcpy", (self.out / "thinosd").read_bytes() + b"auto-fit")
         script = self.root / "deploy/package.py"
         source = script.read_bytes()
         for name, digest in runpy.run_path(str(script))["MOONLIGHT"].items():
             data = name.encode()
             self.write("release/" + name, data)
             source = source.replace(digest.encode(), hashlib.sha256(data).hexdigest().encode())
+        settings = runpy.run_path(str(script))
+        name = settings["ANDROID"]
+        self.bundle = self.out / (name + ".tar.gz")
+        with tarfile.open(self.bundle, "w:gz") as bundle:
+            for part in ("scrcpy", "adb", "scrcpy-server", "scrcpy.png", "disconnected.png", "LICENSE", "scrcpy.1"):
+                item = tarfile.TarInfo(name + "/" + part)
+                item.size = len(part)
+                bundle.addfile(item, io.BytesIO(part.encode()))
+        source = source.replace(settings["ANDROID_SHA256"].encode(),
+                                hashlib.sha256(self.bundle.read_bytes()).hexdigest().encode())
         script.write_bytes(source)
 
     def write(self, name, data):
@@ -58,7 +70,15 @@ class ReleaseTest(unittest.TestCase):
 
     def reject(self):
         self.assertNotEqual(self.invoke().returncode, 0)
-        self.assertEqual({p.name for p in self.out.iterdir()}, {"thinosd", "thinos-stream", "MoonlightSrc.tar.gz"})
+        self.assertEqual({p.name for p in self.out.iterdir()}, {"thinosd", "thinos-stream", "scrcpy", "MoonlightSrc.tar.gz", self.bundle.name})
+
+    def test_scrcpy_integrity(self):
+        self.write("release/scrcpy", b"unexpected")
+        self.reject()
+
+    def test_android_integrity(self):
+        self.bundle.write_bytes(b"unexpected")
+        self.reject()
 
     def test_client_integrity(self):
         self.write("release/thinos-stream", b"unexpected")
@@ -93,6 +113,11 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(tar.getmember("ThinOS-linux/deploy/start").mode, 0o755)
             self.assertEqual(tar.getmember("ThinOS-linux/deploy/kiosk.py").mode, 0o755)
             self.assertEqual(tar.getmember("ThinOS-linux/thinos-stream").mode, 0o755)
+            self.assertEqual(tar.getmember("ThinOS-linux/android/scrcpy").mode, 0o755)
+            self.assertEqual(tar.extractfile("ThinOS-linux/android/scrcpy").read(),
+                             (self.out / "scrcpy").read_bytes())
+            self.assertEqual(tar.getmember("ThinOS-linux/android/adb").mode, 0o755)
+            self.assertTrue(tar.getmember("ThinOS-linux/android/scrcpy-server").isfile())
             self.assertTrue(tar.getmember("ThinOS-linux/stream/host.cpp").isfile())
             self.assertNotIn("ThinOS-linux/Moonlight.AppImage", tar.getnames())
             self.assertTrue(tar.getmember("ThinOS-linux/deploy/device-policy.py").isfile())
@@ -101,7 +126,7 @@ class ReleaseTest(unittest.TestCase):
             for module in ("remote_devices", "telemetry", "diagnostics", "remote_control", "peripherals", "usb", "printer", "camera", "hardware", "monitor",
                            "security", "redirection", "quick_panel", "network", "audio", "display", "bluetooth", "input_devices",
                            "power", "device_policy", "moonlight", "moonlight_pair", "moonlight_settings", "moonlight_host",
-                           "moonlight_discovery", "moonlight_library"):
+                           "moonlight_discovery", "moonlight_library", "scrcpy", "scrcpy_settings", "scrcpy_devices", "cursor_theme"):
                 self.assertTrue(tar.getmember(f"ThinOS-linux/desktop/{module}.py").isfile())
             self.assertTrue(tar.getmember("ThinOS-linux/deploy/admin.py").isfile())
             self.assertTrue(tar.getmember("ThinOS-linux/desktop/settings.py").isfile())

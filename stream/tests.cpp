@@ -1,9 +1,44 @@
 #include "session.h"
+#include "renderer.h"
 #include "stats.h"
 #include "input.h"
 #include "host.h"
 #include <iostream>
 #include <cerrno>
+
+struct WindowStartup {
+    int shown = 0;
+    bool ready = false;
+};
+
+static int SDLCALL observeWindow(void* data, SDL_Event* event) {
+    if (event->type == SDL_WINDOWEVENT && event->window.event == SDL_WINDOWEVENT_SHOWN) {
+        auto& startup = *static_cast<WindowStartup*>(data);
+        auto window = SDL_GetWindowFromID(event->window.windowID);
+        ++startup.shown;
+        startup.ready = window && SDL_GetRenderer(window);
+    }
+    return 1;
+}
+
+static bool checkWindowStartup(const Options& options) {
+    // Use the dummy driver in headless builds. Xvfb runs explicitly select x11.
+    SDL_setenv("SDL_VIDEODRIVER", "dummy", 0);
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        std::cerr << SDL_GetError() << '\n';
+        return false;
+    }
+    WindowStartup startup;
+    SDL_AddEventWatch(observeWindow, &startup);
+    {
+        Renderer renderer(options);
+        SDL_PumpEvents();
+        SDL_DelEventWatch(observeWindow, &startup);
+    }
+    SDL_Quit();
+    std::cout << "Window shows: " << startup.shown << ", renderer ready: " << startup.ready << '\n';
+    return startup.shown == 1 && startup.ready;
+}
 
 int main() {
     VideoSample sample;
@@ -13,6 +48,7 @@ int main() {
     auto options = parseOptions({"pc", "Desktop", "--resolution", "1920x1080",
         "--fps", "60", "--bitrate", "20000", "--video-codec", "auto",
         "--video-decoder", "hardware", "--no-audio", "--absolute-mouse", "--vsync"});
+    if (!checkWindowStartup(options)) return 11;
     if (options.audio || !options.absolute || !options.vsync || options.config.width != 1920 ||
         options.config.bitrate != 20000 || options.config.height != 1080) return 1;
     if (formats(options, SCM_H264 | SCM_AV1_MAIN8) != (VIDEO_FORMAT_H264 | VIDEO_FORMAT_AV1_MAIN8)) return 2;

@@ -24,8 +24,8 @@
   --veil: #17172c55;
   --glass: #ffffffbd;
   --highlight: #ffffffdc;
-  --wallpaper: .6;
-  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+  --wallpaper: .45;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
     "Segoe UI", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
   color: var(--text);
   background: var(--base);
@@ -57,10 +57,25 @@
   --veil: #08080cb0;
   --glass: #242428cf;
   --highlight: #ffffff12;
-  --wallpaper: .35;
+  --wallpaper: .32;
 }
-:root[data-theme="dark"] body::before { filter: saturate(2.2) brightness(.52) }
-* { box-sizing: border-box }
+:root[data-theme="dark"] body::before { filter: saturate(1.6) brightness(.45) }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--track) transparent }
+::selection { color: white; background: #0066d6 }
+.category-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 23px;
+  height: 23px;
+  color: white;
+  background: linear-gradient(#ffffff24, #00000008), var(--tint, #15944a);
+  border-radius: 6px;
+  box-shadow: inset 0 1px #ffffff38, 0 1px 2px #0002;
+}
+.dialog-title { display: flex; align-items: center; gap: 10px; font-size: 20px }
+.dialog-title svg { color: var(--accent) }
+.dialog-title .destructive { color: var(--danger) }
 body, h1, h2, p, ol, input { margin: 0 }
 body::before {
   content: "";
@@ -72,7 +87,7 @@ body::before {
   z-index: -1;
 }
 h1, h2 { font-weight: 600; line-height: 1.4 }
-h1 { font-size: 28px; letter-spacing: -.025em }
+h1 { font-size: 25px; letter-spacing: -.025em }
 h2 { font-size: 19px }
 svg { flex: none }
 p, bdi, h2, .endpoint { overflow-wrap: anywhere }
@@ -84,15 +99,15 @@ button, .brand, .bar, .section-heading, .tools, .actions, .toggle-line, .login-f
   gap: 8px;
 }
 button, input, select, .login-field {
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1px solid transparent;
   min-width: 0;
 }
 button {
   cursor: pointer;
   justify-content: center;
-  padding: 0 17px;
-  min-height: 42px;
+  padding: 0 13px;
+  min-height: 34px;
   background: none;
   white-space: nowrap;
   font-weight: 500;
@@ -115,7 +130,7 @@ button {
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px }
 input:not(.switch), select, .login-field {
   padding: 0 13px;
-  height: 45px;
+  height: 36px;
   width: 100%;
   background: var(--field);
   border-color: var(--border);
@@ -134,30 +149,38 @@ input[aria-invalid="true"]:not(.switch) { border-color: var(--danger) }
 .panel {
   background: var(--panel);
   border: 1px solid var(--rule);
-  border-radius: 18px;
-  box-shadow: 0 12px 36px var(--shadow), 0 2px 5px var(--shadow), inset 0 1px var(--highlight);
+  border-radius: 15px;
+  box-shadow: 0 6px 22px var(--shadow), 0 1px 2px var(--shadow), inset 0 1px var(--highlight);
 }
-.brand { font-weight: 650; font-size: 24px; letter-spacing: -.7px; gap: 11px }
-.brand img { width: 37px; height: 37px }
+.brand { font-weight: 650; font-size: 20px; letter-spacing: -.5px; gap: 8px }
+.brand img { width: 30px; height: 30px }
 
 /* Keep the login field and its reveal button within one focus ring. */
 .login-page { min-height: 100dvh; display: grid; place-items: center; padding: 80px 20px }
-.login-panel { width: min(432px, 100%); min-width: 0; padding: clamp(24px, 5vw, 44px) }
 .login-panel {
-  border-radius: 24px;
+  width: min(396px, 100%);
+  min-width: 0;
+  padding: clamp(24px, 5vw, 36px);
+  border-radius: 21px;
   border-color: var(--highlight);
-  box-shadow: 0 25px 75px var(--shadow), 0 4px 14px var(--shadow);
+  box-shadow: 0 0 0 5px var(--glass), 0 25px 75px var(--shadow), 0 4px 14px var(--shadow);
+  backdrop-filter: blur(30px);
 }
-.login-panel .brand { margin-bottom: 32px }
-.login-panel .brand img { width: 44px; height: 44px }
+.login-page { background: url('./aurora.svg') center / cover }
+:root[data-theme="dark"] .login-page { background-image: linear-gradient(#0b103590, #111323bb), url('./aurora.svg') }
+.login-bar { z-index: 1 }
+.login-panel .brand { justify-content: center; flex-direction: column; gap: 4px; margin-bottom: 18px; font-size: 16px }
+.login-panel .brand img { width: 60px; height: 60px }
+.login-panel h1, .login-panel h1 + p { text-align: center }
+.login-panel h1 { font-size: 22px }
 .login-panel h1 + p, .empty p, dialog p:not(.error) { margin-top: 10px; color: var(--muted) }
-.login-panel form { margin: 32px 0 22px }
-.login-field { margin-top: 9px; padding-right: 5px; height: 49px; color: var(--muted) }
+.login-panel form { margin: 24px 0 18px }
+.login-field { margin-top: 6px; padding-right: 5px; height: 42px; color: var(--muted) }
 .login-field + label { margin-top: 18px }
 .credentials label { margin-top: 16px }
 .credentials input { margin-top: 7px }
 .login-field input:not(.switch) { padding: 0; outline: 0; border: 0; background: transparent; color: var(--text) }
-.login-panel .primary { width: 100%; margin-top: 22px; min-height: 46px }
+.login-panel .primary { width: 100%; margin-top: 22px; min-height: 40px }
 #session-hint { justify-content: center }
 
 /* Desktop library */
@@ -171,17 +194,17 @@ header:not(.login-bar), .fleet aside {
 .theme-toggle { padding: 0 13px; flex: none; border-radius: 22px }
 .theme-toggle svg { color: var(--accent) }
 .wrap { width: min(1160px, 92%); margin-inline: auto }
-.bar { min-height: 80px; gap: 24px }
+.bar { min-height: 52px; gap: 18px }
 .bar .brand { margin-right: auto }
 .role { color: var(--text) }
-.role svg, .startup h2 svg, .notice svg { color: var(--accent) }
+.role svg, .notice svg { color: var(--accent) }
 .logout { padding: 0 10px; color: var(--muted) }
 .workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 324px;
   gap: 26px;
   align-items: start;
-  padding-block: clamp(28px, 6vh, 76px);
+  padding-block: clamp(24px, 5vh, 56px);
 }
 .banner { grid-column: 1 / -1; padding: 13px 18px; margin: 0; background: var(--danger-bg); border-radius: 10px }
 .section-heading { gap: 14px; margin-bottom: 23px; min-height: 42px }
@@ -191,43 +214,48 @@ header:not(.login-bar), .fleet aside {
 .illustration img { width: 137px; margin-bottom: 19px }
 .empty button { margin-top: 25px }
 .desktop-list { overflow: hidden; padding: 0; list-style: none }
-.desktop-list li { display: flex; align-items: center; gap: 20px; padding: 24px }
+.desktop-list li { display: flex; align-items: center; gap: 16px; padding: 18px 20px }
 .desktop-list li:hover { background: color-mix(in srgb, var(--hover) 45%, transparent) }
 .desktop-list li + li { border-top: 1px solid var(--rule) }
-.desktop-list img { width: 64px }
+.desktop-list img { width: 56px; filter: drop-shadow(0 2px 2px var(--shadow)) }
 .details { min-width: 0; flex: 1 }
 .desktop-name h2 { font-size: 18px }
 .badge { flex: none; font-size: 12px; background: var(--hover); color: var(--accent); padding: 2px 8px; border-radius: 6px }
-.endpoint { color: var(--text); margin: 5px 0 3px; font-variant-numeric: tabular-nums }
-.tools { gap: 2px }
+.protocol { color: var(--accent); font-size: 12px; font-weight: 600 }
+.endpoint { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: 4px 0; font-variant-numeric: tabular-nums }
+.tools { gap: 1px; background: var(--field); padding: 2px; border: 1px solid var(--rule); border-radius: 11px }
+.tools .icon-button { width: 32px; min-height: 32px }
 .favorite:disabled { color: var(--accent); opacity: 1; cursor: default }
 
 /* Startup and connection settings */
-.startup { padding: 26px; margin-top: 65px }
-.startup h2 { gap: 11px; padding-bottom: 21px; border-bottom: 1px solid var(--rule) }
-.startup-fields > label { margin-top: 21px }
+.startup { padding: 22px; margin-top: 65px }
+.startup h2 { gap: 11px; padding-bottom: 15px; border-bottom: 1px solid var(--rule) }
+.startup-fields > label { margin-top: 16px }
 .select-box { position: relative; margin-top: 9px }
 select { text-overflow: ellipsis; cursor: pointer }
 .select-box select { appearance: none; padding-right: 37px }
-.select-box svg { position: absolute; right: 14px; top: 15px; pointer-events: none }
+.select-box svg { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: white; background: #0671df; border-radius: 4px; pointer-events: none }
 .toggle-line { justify-content: space-between; margin-top: 17px }
 .hint { margin-top: 9px }
 .switch {
   appearance: none;
-  width: 42px;
-  height: 24px;
+  width: 36px;
+  height: 22px;
   border-radius: 20px;
   background: var(--track);
   flex: none;
   cursor: pointer;
-  padding: 2px;
+  padding: 1px;
 }
 .switch::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #0003 }
 .switch:checked { background: var(--blue) }
-.switch:checked::before { transform: translateX(18px) }
+.switch:checked::before { transform: translateX(14px) }
 .actions { margin-top: 26px; justify-content: end; gap: 12px }
 .startup .actions button { flex: 1 }
 dialog.panel { width: min(510px, 94%); max-height: 94dvh; color: inherit; background: var(--panel); padding: 28px }
+dialog.panel .section-heading { padding-bottom: 12px; border-bottom: 1px solid var(--rule); margin-bottom: 16px }
+dialog.panel .actions { padding-top: 16px; border-top: 1px solid var(--rule); margin-top: 18px }
+dialog.panel .actions button { min-width: 76px }
 dialog.panel { box-shadow: 0 28px 90px #0003, 0 3px 10px var(--shadow) }
 dialog::backdrop { background: var(--veil); backdrop-filter: blur(6px) }
 body:has(dialog[open]) { overflow: hidden }
@@ -244,8 +272,11 @@ body:has(dialog[open]) { overflow: hidden }
 .fields .name { grid-column: 1 / -1 }
 .fields input { display: block; margin-top: 7px }
 .fields .error { font-size: 13px; margin-top: 5px }
-.notice { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); background: var(--control); border: 1px solid var(--border); padding: 12px 20px; border-radius: 12px; white-space: nowrap }
+.notice { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); background: var(--control); border: 1px solid var(--border); padding: 12px 20px; border-radius: 20px; width: max-content; max-width: 92vw; overflow-wrap: anywhere; box-shadow: 0 4px 18px var(--shadow) }
 @media (prefers-reduced-motion: no-preference) {
+  @keyframes appear { from { opacity: 0; transform: translateY(5px) scale(.985) } }
+  dialog[open], .login-panel { animation: appear .18s ease-out }
+  .desktop-list li, .fleet tbody tr { transition: background-color .15s }
   .spin { animation: turn 1s linear infinite }
   button { transition: background-color .15s, box-shadow .15s, border-color .15s }
   .switch { transition: background-color .18s }
@@ -257,6 +288,12 @@ body:has(dialog[open]) { overflow: hidden }
   .desktop-list li { flex-wrap: wrap; gap: 12px; padding: 18px }
   .tools { width: 100%; justify-content: end; gap: 9px }
   .startup { padding: 20px }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  button, .tools .icon-button, .icon-button { min-height: 44px }
+  .tools .icon-button, .icon-button { width: 44px }
+  input:not(.switch, [type="checkbox"]), select, .login-field { height: 44px; font-size: 16px }
+  .login-field input:not(.switch) { height: 100% }
 }
 @media (max-width: 760px) {
   .workspace { grid-template-columns: minmax(0, 1fr) }

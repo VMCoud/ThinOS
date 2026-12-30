@@ -17,6 +17,7 @@ const labels = {
     "hibernate": "休眠"
   },
   "securityPolicy": {
+    "scrcpy": "Android 投屏与控制",
     "peripherals": "查看外部设备",
     "storage": "使用 USB 存储",
     "printing": "管理本机打印机",
@@ -32,11 +33,12 @@ const labels = {
   }
 }
 const initial = { devicePolicy: ['wifi','audio','microphone','display','shutdown','reboot'],
-  securityPolicy: ['hardware','monitor','clipboard','peripherals'] }
+  securityPolicy: ['hardware','monitor','clipboard','peripherals','scrcpy'] }
 const policy = reactive({})
 function load(config) {
   for (const key in labels) {
-    policy[key] = { ...config?.[key] || Object.fromEntries(Object.keys(labels[key]).map(k => [k,initial[key].includes(k)])) }
+    policy[key] = Object.fromEntries(Object.keys(labels[key]).map(k =>
+      [k, config?.[key]?.[k] ?? initial[key].includes(k)]))
   }
 }
 load(f.picked[0]?.config)

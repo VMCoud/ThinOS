@@ -5,10 +5,10 @@ from time import monotonic
 import re
 
 from PySide6.QtCore import QProcess, QTimer, Signal
-from PySide6.QtWidgets import QComboBox, QLineEdit
+from PySide6.QtWidgets import QComboBox, QLineEdit, QHBoxLayout
 
 from settings import Controls
-from visual import button
+from visual import button, label
 
 NM = "org.freedesktop.NetworkManager"
 BUS = ["call", NM, "/org/freedesktop/NetworkManager", NM]
@@ -166,7 +166,7 @@ class IPSettings(Controls):
     trialActive = Signal(bool)
 
     def __init__(self, peers=()):
-        super().__init__("IPv4 与 DNS")
+        super().__init__("网卡与 IPv4")
         self.peers = peers
         for peer in peers:
             self.trialActive.connect(peer.setDisabled)
@@ -177,13 +177,30 @@ class IPSettings(Controls):
         self.adapters = QComboBox()
         self.mode = QComboBox()
         self.mode.addItems(["自动获取 (DHCP)", "静态地址"])
-        self.address, self.gateway, self.dns = QLineEdit(), QLineEdit(), QLineEdit()
-        self.address.setPlaceholderText("192.168.1.20/24")
+        self.current = label("", "networkStatus")
+        self.current.setWordWrap(True)
+        self.current.hide()
+        self.address, self.mask, self.gateway = QLineEdit(), QLineEdit(), QLineEdit()
+        self.dns, self.secondary = QLineEdit(), QLineEdit()
+        self.address.setPlaceholderText("192.168.1.20")
+        self.mask.setPlaceholderText("255.255.255.0 或 24")
         self.gateway.setPlaceholderText("可选")
-        self.dns.setPlaceholderText("多个地址以逗号分隔，留空使用自动 DNS")
-        self.fields = (self.adapters, self.mode, self.address, self.gateway, self.dns)
-        for title, field in zip(("活动网卡", "地址模式", "地址 / 前缀", "网关", "DNS"), self.fields):
-            self.form.addRow(title, field)
+        self.dns.setPlaceholderText("首选 DNS")
+        self.secondary.setPlaceholderText("备用 DNS，可用逗号分隔")
+        self.fields = (self.adapters, self.mode, self.address, self.mask, self.gateway, self.dns, self.secondary)
+        for field, title in zip(self.fields, ("活动网卡", "配置 IPv4", "IP 地址", "子网掩码", "网关", "首选 DNS", "备用 DNS")):
+            field.setAccessibleName(title)
+        self.form.addRow("活动网卡", self.adapters)
+        self.form.addRow(self.current)
+        self.form.addRow("配置 IPv4", self.mode)
+        self.form.addRow("IP 地址", self.address)
+        self.form.addRow("子网掩码", self.mask)
+        self.form.addRow("网关", self.gateway)
+        servers = QHBoxLayout()
+        servers.setSpacing(10)
+        servers.addWidget(self.dns)
+        servers.addWidget(self.secondary)
+        self.form.addRow("DNS 服务器", servers)
         self.mode.currentIndexChanged.connect(self.enable_fields)
         self.read = button("读取网卡", self.load)
         self.preview = button("试用 30 秒", self.start_trial, "primary")
@@ -197,16 +214,25 @@ class IPSettings(Controls):
         trial = bool(self.checkpoint)
         for item in self.fields:
             item.setEnabled(not trial)
-        self.address.setEnabled(not trial and self.mode.currentIndex() == 1)
-        self.gateway.setEnabled(self.address.isEnabled())
+        manual = self.mode.currentIndex() == 1
+        for field in (self.address, self.mask, self.gateway):
+            self.form.setRowVisible(field, manual)
+            field.setEnabled(manual and not trial)
         self.preview.setEnabled(self.supported and self.adapters.currentIndex() >= 0)
         self.read.setVisible(not trial)
         self.preview.setVisible(not trial)
         self.keep.setVisible(trial)
         self.revert.setVisible(trial)
 
+    def refresh(self):
+        if not self.adapters.count():
+            self.load()
+
     def load(self):
+        if self.process or self.checkpoint:
+            return
         self.supported = False
+        previous = self.adapters.currentData()
         self.adapters.clear()
         self.preview.setEnabled(False)
 
@@ -215,6 +241,8 @@ class IPSettings(Controls):
                 self.adapters.blockSignals(True)
                 for name, item in active_interfaces(output):
                     self.adapters.addItem(name, item)
+                if self.adapters.count() and previous:
+                    self.adapters.setCurrentIndex(max(0, self.adapters.findData(previous)))
                 self.adapters.blockSignals(False)
                 if self.adapters.count():
                     self.read_profile()
@@ -227,6 +255,10 @@ class IPSettings(Controls):
     def read_profile(self):
         self.supported = False
         self.preview.setEnabled(False)
+        self.current.hide()
+        self.current.clear()
+        for field in (self.address, self.mask, self.gateway, self.dns, self.secondary):
+            field.clear()
         item = self.adapters.currentData()
         if not item:
             return
@@ -239,25 +271,56 @@ class IPSettings(Controls):
             method = fields.get("ipv4.method")
             address = fields.get("ipv4.addresses", "")
             self.mode.setCurrentIndex(int(method == "manual"))
-            self.address.setText(address)
+            ip, _, prefix = address.partition("/")
+            self.address.setText(ip)
+            if prefix.isdecimal() and int(prefix) <= 32:
+                self.mask.setText(str(IPv4Interface("0.0.0.0/" + prefix).netmask))
             self.gateway.setText(fields.get("ipv4.gateway", ""))
-            self.dns.setText(fields.get("ipv4.dns", ""))
+            servers = fields.get("ipv4.dns", "").replace(",", " ").split()
+            self.dns.setText(servers[0] if servers else "")
+            self.secondary.setText(", ".join(servers[1:]))
             self.supported = method in ("manual", "auto") and "," not in address and not (
                 method == "auto" and (address or self.gateway.text()))
             self.preview.setEnabled(self.supported)
-            self.note.setText("试用可能中断当前连接，超时自动回退。" if self.supported else "此连接使用高级配置，请由维护人员修改。")
+            self.run("nmcli", ["-t", "-e", "no", "-f", "IP4", "device", "show", item[0]], self.show_current)
 
         self.run("nmcli", ["-t", "-f", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns",
                            "connection", "show", "uuid", item[1]], loaded)
+
+    def show_current(self, ok, output):
+        values = {}
+        for line in output.splitlines():
+            key, _, value = line.partition(":")
+            if ok and value:
+                values.setdefault(key.split("[")[0], []).append(value)
+        try:
+            address = IPv4Interface(values["IP4.ADDRESS"][0])
+        except (KeyError, ValueError):
+            self.current.setText("暂未获取到 IPv4 地址")
+        else:
+            gateway = values.get("IP4.GATEWAY", ["—"])[0]
+            dns = "、".join(values.get("IP4.DNS", [])) or "—"
+            self.current.setText(f"当前 IP  {address.ip}     子网掩码  {address.netmask}\n网关  {gateway}     DNS  {dns}")
+        self.current.show()
+        self.note.setText("DHCP 下两项 DNS 留空即自动获取。试用期间连接可能中断，超时自动恢复。"
+                          if self.supported else "此连接使用高级配置，请由维护人员修改。")
 
     def start_trial(self):
         if self.checkpoint or not self.supported or not self.adapters.currentData():
             return
         try:
-            self.values = settings_args(self.mode.currentIndex(), self.address.text().strip(),
-                                        self.gateway.text().strip(), self.dns.text())
+            address = self.address.text().strip()
+            if self.mode.currentIndex():
+                mask = self.mask.text().strip()
+                if "/" in address or not mask:
+                    raise ValueError
+                address += "/" + mask
+                if "." in mask and str(IPv4Interface(address).netmask) != mask:
+                    raise ValueError
+            dns = self.dns.text() + "," + self.secondary.text()
+            self.values = settings_args(self.mode.currentIndex(), address, self.gateway.text().strip(), dns)
         except ValueError:
-            self.note.setText("请检查 IPv4 地址、前缀长度、网关和 DNS。")
+            self.note.setText("请检查 IP 地址、子网掩码、网关和 DNS。")
             return
         if any(peer.process for peer in self.peers):
             self.note.setText("请等待当前网络操作完成。")

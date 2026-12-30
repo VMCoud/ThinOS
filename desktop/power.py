@@ -2,7 +2,7 @@
 from PySide6.QtWidgets import QComboBox, QMessageBox
 
 from settings import Controls
-from visual import button
+from visual import button, device_icon
 
 ACTIONS = {"suspend": ("挂起", "suspend"), "reboot": ("重启", "reboot"),
            "shutdown": ("关机", "poweroff"), "hibernate": ("休眠", "hibernate")}
@@ -34,8 +34,10 @@ class Power(Controls):
         title, command = ACTIONS[key]
         box = self.confirm = QMessageBox(self)
         box.setWindowTitle(title)
+        box.setIconPixmap(device_icon("电源").pixmap(38, 38))
         box.setText(f"确认{title}本机？当前远程连接可能中断。")
         accept = box.addButton(title, QMessageBox.AcceptRole)
+        accept.setObjectName("danger")
         cancel = box.addButton("取消", QMessageBox.RejectRole)
         box.setDefaultButton(cancel)
 

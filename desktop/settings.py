@@ -3,17 +3,18 @@ import re
 from shutil import which
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout,
                                QVBoxLayout, QWidget)
 
 from rdp_performance import PRESETS, TITLES, Performance, load_performance, save_performance
-from visual import button, label
+from visual import Sheet, button, label
 
 
-class PerformanceDialog(QDialog):
+class PerformanceDialog(Sheet):
     def __init__(self, parent):
         super().__init__(parent, Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
         self.setWindowTitle("远程桌面性能")
+        self.setObjectName("deviceSettings")
         self.setMinimumWidth(480)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(26, 22, 26, 22)
@@ -34,7 +35,10 @@ class PerformanceDialog(QDialog):
         self.retries.addItem("关闭", 0)
         for limit in range(1, 11):
             self.retries.addItem(f"{limit} 次", limit)
-        form = QFormLayout()
+        group = QFrame()
+        group.setObjectName("deviceGroup")
+        form = QFormLayout(group)
+        form.setContentsMargins(18, 16, 18, 16)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setHorizontalSpacing(24)
         form.setVerticalSpacing(10)
@@ -45,7 +49,7 @@ class PerformanceDialog(QDialog):
         form.addRow("", self.fonts)
         form.addRow("", self.animations)
         form.addRow("断线重连", self.retries)
-        layout.addLayout(form)
+        layout.addWidget(group)
         self.error = label("", "muted")
         self.error.hide()
         layout.addWidget(self.error)
@@ -152,11 +156,14 @@ class Controls(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
-        layout.addWidget(label(title, "section"))
+        self.heading = label(title, "section")
+        layout.addWidget(self.heading)
         self.body = QWidget()
         self.form = QFormLayout(self.body)
         self.form.setContentsMargins(0, 0, 0, 0)
-        self.form.setVerticalSpacing(10)
+        self.form.setVerticalSpacing(12)
+        self.form.setHorizontalSpacing(18)
+        self.form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self.note = label("", "muted")
         self.note.setWordWrap(True)
@@ -165,6 +172,7 @@ class Controls(QWidget):
 
     def actions(self, *items):
         row = QHBoxLayout()
+        row.setSpacing(10)
         for item in items:
             row.addWidget(item)
         self.form.addRow(row)
@@ -224,6 +232,7 @@ class SettingRow(QWidget):
         self.combo.setMinimumWidth(160)
         self.apply = button(action, self.change)
         self.note = label("", "muted")
+        self.note.setWordWrap(True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()

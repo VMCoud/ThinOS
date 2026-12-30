@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { X } from '@lucide/vue'
+import { Monitor, Trash2, X } from '@lucide/vue'
 import { redirectOptions, parseProfile, newStream, presets, presetOptions, streamNumbers, streamSwitches, codecs, decoders } from './config.js'
 
 const props = defineProps({ editor: Object, busy: Boolean, disabled: Boolean, warning: String })
@@ -49,7 +49,10 @@ function submit() {
           @cancel.prevent="!busy && $emit('cancel')">
     <form autocomplete="off" @submit.prevent="submit">
       <div class="section-heading">
-        <h2 id="dialog-title">{{ title }}</h2>
+        <h2 id="dialog-title" class="dialog-title">
+          <component :is="deleting ? Trash2 : Monitor" :class="{ destructive: deleting }" :size="21" aria-hidden="true" />
+          {{ title }}
+        </h2>
         <button type="button" class="icon-button" aria-label="关闭" :disabled="busy"
                 @click="$emit('cancel')"><X :size="19" /></button>
       </div>

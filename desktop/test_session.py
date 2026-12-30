@@ -258,7 +258,11 @@ class SessionTests(unittest.TestCase):
         initial = bar.width()
         bar.info.click()
         self.assertTrue(bar.detail.isVisible())
-        self.assertEqual(bar.width(), initial)
+        for light in (False, True):
+            bar.apply_theme(light)
+            self.assertTrue(bar.detail.isVisible())
+            self.assertEqual(bar.width(), initial)
+            self.assertTrue(bar.mask().contains(bar.panel.geometry().center()))
         bar.info.click()
         self.assertTrue(bar.detail.isHidden())
         bar.home.click()
@@ -287,6 +291,20 @@ class SessionTests(unittest.TestCase):
                     pixel = image.pixelColor(x, y)
                     self.assertEqual(pixel.alpha(), 255, (x, y))
                     self.assertGreater(pixel.lightness(), 140, (x, y))
+
+    def test_long_stats_fit_and_clear_on_revocation(self):
+        bar = session_toolbar.SessionToolbar(None, "host", "Moonlight")
+        self.addCleanup(bar.shutdown)
+        bar.set_monitor_allowed(True)
+        width = bar.width()
+        bar.show_stats(144, 2147483647, "CPU", False)
+        summary = bar.summary
+        self.assertLessEqual(summary.fontMetrics().horizontalAdvance(summary.text()), summary.contentsRect().width())
+        self.assertEqual(summary.toolTip(), "144 FPS  ·  2147483647 ms")
+        self.assertEqual(bar.width(), width)
+        bar.set_monitor_allowed(False)
+        self.assertFalse(summary.toolTip())
+        self.assertEqual(summary.text(), "Moonlight")
 
     def test_long_session_name_fits_detail(self):
         host = "x" * 253
@@ -317,7 +335,7 @@ class SessionTests(unittest.TestCase):
         from device_policy import DEFAULTS
         owner = QWidget()
         self.addCleanup(owner.deleteLater)
-        owner.open_quick = lambda: None
+        owner.open_device = lambda: None
         owner.data = {"devicePolicy": DEFAULTS | {"audio": False}}
         bar = session_toolbar.SessionToolbar(owner, "host")
         self.addCleanup(bar.shutdown)

@@ -4,9 +4,9 @@ from __future__ import annotations
 from copy import deepcopy
 from uuid import uuid4
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit,
+    QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLineEdit,
     QListWidget, QListWidgetItem, QSizePolicy, QSpinBox, QStackedWidget,
     QVBoxLayout, QWidget,
 )
@@ -16,10 +16,10 @@ from device import DevicePanel
 from redirection import RedirectDialog
 from moonlight_pair import StreamDialog
 from moonlight_settings import defaults
-from visual import button, icon, label
+from visual import Sheet, button, device_icon, label
 
 
-class Prompt(QDialog):
+class Prompt(Sheet):
     """Non-blocking modal. Never keep a secret in an accepted or dismissed field."""
     submitted = Signal(str)
 
@@ -30,7 +30,13 @@ class Prompt(QDialog):
         box = QVBoxLayout(self)
         box.setContentsMargins(31, 28, 31, 30)
         box.setSpacing(16)
-        box.addWidget(label(title, "title"))
+        heading = QHBoxLayout()
+        mark = label()
+        mark.setPixmap(device_icon("安全策略" if placeholder else "本机概览").pixmap(32, 32))
+        heading.addWidget(mark)
+        heading.addWidget(label(title, "title"), 1)
+        heading.setSpacing(12)
+        box.addLayout(heading)
         description = label(detail, "muted")
         description.setWordWrap(True)
         box.addWidget(description)
@@ -114,7 +120,7 @@ class Editor(QWidget):
         self.remaining = label("", "muted")
         header.addWidget(self.remaining)
         header.addSpacing(15)
-        self.device_button = button("设备设置", self.show_device)
+        self.device_button = button("设备设置", self.show_device, glyph="desktop")
         header.addWidget(self.device_button)
         header.addWidget(button("锁定并返回", self.lockRequested.emit, glyph="lock"))
         layout.addLayout(header)
@@ -122,9 +128,16 @@ class Editor(QWidget):
         self.content = QWidget()
         body = QHBoxLayout(self.content)
         body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(20)
-        sidebar = QVBoxLayout()
+        body.setSpacing(14)
+        rail = QFrame()
+        rail.setObjectName("libraryRail")
+        sidebar = QVBoxLayout(rail)
+        sidebar.setContentsMargins(11, 14, 11, 12)
+        sidebar.setSpacing(9)
         self.items = QListWidget()
+        self.items.setObjectName("connections")
+        self.items.setIconSize(QSize(22, 22))
+        self.items.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.items.setAccessibleName("选择编辑的桌面")
         self.items.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.items.setTextElideMode(Qt.TextElideMode.ElideRight)
@@ -132,13 +145,15 @@ class Editor(QWidget):
         self.items.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.items.model().rowsMoved.connect(self.reorder)
         self.items.currentRowChanged.connect(self.select)
-        sidebar.addWidget(label("拖动桌面排序 · 保存后生效", "muted"))
+        hint = label("拖动桌面排序 · 保存后生效", "muted")
+        hint.setWordWrap(True)
+        sidebar.addWidget(hint)
         sidebar.addWidget(self.items)
         self.add_button = button("添加桌面", self.add, glyph="add")
-        self.copy_button = button("复制桌面", self.duplicate)
+        self.copy_button = button("复制桌面", self.duplicate, glyph="copy")
         sidebar.addWidget(self.copy_button)
         sidebar.addWidget(self.add_button)
-        body.addLayout(sidebar, 3)
+        body.addWidget(rail, 3)
         right = QVBoxLayout()
         right.setSpacing(14)
         self.stack = QStackedWidget()
@@ -330,7 +345,7 @@ class Editor(QWidget):
 
     def append_item(self, profile):
         name = profile["name"] or "未命名桌面"
-        item = QListWidgetItem(icon("desktop"), name)
+        item = QListWidgetItem(device_icon("显示"), name)
         item.setData(Qt.ItemDataRole.UserRole, profile["id"])
         self.items.addItem(item)
         self.default.addItem(name, profile["id"])

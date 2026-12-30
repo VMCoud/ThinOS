@@ -10,8 +10,8 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from PySide6.QtCore import QEvent, QProcess
-from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
+from PySide6.QtCore import QEvent, QProcess, Qt
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 from audio import Mixer, devices
 from bluetooth import discovered
 from config_api import check
@@ -21,8 +21,8 @@ from display import Layout
 from input_devices import Mouse, pointers
 from network import IPSettings, Wired, Wireless, active_interfaces, settings_args
 from power import Power
-from quick_panel import QuickPanel
 from settings import Controls, DisplayRow
+from visual import apply_style, set_theme
 
 UID = "ad7c0619-5205-4ce2-a438-1aabbccddeef"
 PATH = "/org/freedesktop/NetworkManager/Devices/2"
@@ -39,7 +39,6 @@ class DeviceControlsTest(unittest.TestCase):
         self.addCleanup(self.app.sendPostedEvents, None, QEvent.DeferredDelete)
         self.enterContext(patch("settings.which", return_value=None))
         self.enterContext(patch("device.which", return_value=None))
-        self.enterContext(patch("quick_panel.which", return_value=None))
         self.run_command = self.enterContext(patch.object(Controls, "run", autospec=True))
 
     def test_strict_viewer_policy(self):
@@ -51,24 +50,53 @@ class DeviceControlsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(config | {"devicePolicy": value})
 
-    def test_restricted_quick_center(self):
-        panel = QuickPanel(None, permissions(None))
+    def test_restricted_device_panel(self):
+        panel = DevicePanel(None, policy=permissions(None))
         self.addCleanup(panel.deleteLater)
         panel.open()
-        panel.open_center()
-        self.assertEqual(panel.center.nav.count(), 1)
-        self.assertFalse(panel.center.output)
-        self.assertFalse(hasattr(panel.center, "performance_button"))
+        self.assertEqual(panel.nav.count(), 1)
+        self.assertFalse(panel.output)
+        self.assertFalse(hasattr(panel, "performance_button"))
         panel.reject()
-        self.assertIsNone(panel.center)
         self.assertIsNone(self.app.activeModalWidget())
 
+    def test_device_layout_in_both_themes(self):
+        apply_style(self.app)
+        self.addCleanup(set_theme, self.app, True)
+        owner = QWidget()
+        owner.api = owner.admin = None
+        self.addCleanup(owner.deleteLater)
+        panel = DevicePanel(owner, draft={})
+        panel.open()
+        self.addCleanup(panel.reject)
+        self.assertEqual(panel.nav.count(), 16)
+        self.assertFalse(panel.mask().isEmpty())
+        self.assertFalse(panel.mask().contains(panel.rect().topLeft()))
+        for light in (True, False):
+            set_theme(self.app, light)
+            for index in range(panel.nav.count()):
+                panel.nav.setCurrentRow(index)
+                self.app.processEvents()
+                item = panel.nav.item(index)
+                with self.subTest(light=light, page=item.text()):
+                    rect = panel.nav.visualItemRect(item)
+                    self.assertLessEqual(rect.height(), 36)
+                    self.assertFalse(item.icon().isNull())
+                    self.assertEqual(panel.page_title.text(), item.text())
+                    self.assertEqual(panel.nav.horizontalScrollBar().maximum(), 0)
+                    scroll = panel.pages.currentWidget()
+                    self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+                    self.assertTrue(scroll.widget().findChildren(QWidget, "deviceGroup"))
+            self.assertTrue(panel.nav.viewport().rect().contains(panel.nav.visualItemRect(item)))
+
     def test_each_page_and_policy(self):
+        from scrcpy_settings import PhoneSettings
         panel = DevicePanel(None, draft={})
         panel.open()
         self.addCleanup(panel.deleteLater)
         self.addCleanup(panel.reject)
         self.assertEqual(panel.nav.count(), 15)
+        self.assertIsNone(panel.findChild(PhoneSettings))
         for index in range(panel.nav.count()):
             panel.nav.setCurrentRow(index)
             self.assertEqual(panel.pages.currentIndex(), index)
@@ -86,6 +114,83 @@ class DeviceControlsTest(unittest.TestCase):
         self.assertIn("10.0.0.2/24", wired.note.text())
         wired.disconnect_button.click()
         self.assertEqual(self.run_command.call_args.args[2][-3:], ["device", "disconnect", "eth0"])
+
+    def test_ip_current_values_and_manual_dns(self):
+        page = IPSettings()
+        self.addCleanup(page.deleteLater)
+        page.refresh()
+        self.run_command.call_args.args[3](True, f"eth0:ethernet:{UID}:{PATH}")
+        self.run_command.call_args.args[3](True, "ipv4.method:auto\nipv4.dns:1.1.1.1,8.8.8.8,9.9.9.9")
+        self.run_command.call_args.args[3](True, "IP4.ADDRESS[1]:10.0.0.5/24\nIP4.GATEWAY:10.0.0.1\nIP4.DNS[1]:1.1.1.1")
+        self.assertIn("255.255.255.0", page.current.text())
+        self.assertFalse(page.address.text())
+        self.assertEqual(page.dns.text(), "1.1.1.1")
+        self.assertEqual(page.secondary.text(), "8.8.8.8, 9.9.9.9")
+        page.mode.setCurrentIndex(1)
+        page.address.setText("10.0.0.8")
+        page.mask.setText("255.255.255.0")
+        page.start_trial()
+        self.assertEqual(page.values[3], "10.0.0.8/24")
+        self.assertEqual(page.values[-3], "1.1.1.1,8.8.8.8,9.9.9.9")
+
+    def test_static_address_round_trip(self):
+        page = IPSettings()
+        self.addCleanup(page.deleteLater)
+        page.adapters.addItem("eth0", ("eth0", UID, PATH))
+        self.run_command.call_args.args[3](True, "ipv4.method:manual\nipv4.addresses:10.0.0.2/23\nipv4.gateway:10.0.0.1")
+        self.assertEqual(page.address.text(), "10.0.0.2")
+        self.assertEqual(page.mask.text(), "255.255.254.0")
+        page.mask.setText("255.0.255.0")
+        self.run_command.reset_mock()
+        page.start_trial()
+        self.run_command.assert_not_called()
+        page.mask.setText("23")
+        page.start_trial()
+        self.assertEqual(page.values[3:6], ["10.0.0.2/23", "ipv4.gateway", "10.0.0.1"])
+
+    def test_bluetooth_auto_connect_and_manual_pause(self):
+        from bluetooth import Bluetooth, Reconnect
+        from PySide6.QtCore import QSettings
+        from tempfile import TemporaryDirectory
+        directory = self.enterContext(TemporaryDirectory())
+        settings = QSettings(directory + "/bt.ini", QSettings.IniFormat)
+        worker = Reconnect(self.app, settings)
+        self.addCleanup(worker.deleteLater)
+        self.addCleanup(worker.stop)
+        page = Bluetooth(worker)
+        self.addCleanup(page.deleteLater)
+        page.loaded(True, f"Device {MAC} Speaker")
+        page.show_info(True, "Paired: yes\nConnected: yes")
+        page.auto.click()
+        self.assertTrue(worker.wanted(MAC))
+        with patch.object(worker, "command") as command:
+            worker.enable(True)
+            command.assert_called_with(["info", MAC], worker.inspected)
+            worker.inspected(True, "Paired: yes\nConnected: no\nBlocked: no")
+            command.assert_called_with(["connect", MAC], worker.completed)
+            worker.completed(True, "")
+            page.action("disconnect")
+            self.run_command.call_args.args[3](True, "")
+            command.reset_mock()
+            worker.check()
+            command.assert_not_called()
+            page.action("connect")
+            self.run_command.call_args.args[3](True, "")
+            worker.check()
+            worker.inspected(True, "Paired: no\nConnected: no")
+            self.assertNotIn(["connect", MAC], [call.args[0] for call in command.call_args_list])
+            page.action("remove")
+            page.stop()
+            self.assertNotIn(MAC, worker.paused)
+            page.action("remove")
+            self.run_command.call_args.args[3](True, "")
+            self.assertFalse(worker.wanted(MAC))
+            self.assertFalse(worker.timer.isActive())
+            worker.select(MAC, True)
+            worker.enable(False)
+            command.reset_mock()
+            worker.check()
+            command.assert_not_called()
 
     def test_stale_interface_aborts_before_trial(self):
         page = IPSettings()
@@ -185,17 +290,17 @@ class DeviceControlsTest(unittest.TestCase):
         self.run_command.call_args.args[3](True, "")
         self.assertIsNone(page.checkpoint)
 
-    def test_quick_bluetooth_permission(self):
+    def test_bluetooth_permission(self):
         for allowed in (False, True):
-            panel = QuickPanel(None, DEFAULTS | {"bluetooth": allowed})
+            panel = DevicePanel(None, policy=DEFAULTS | {"bluetooth": allowed})
             self.addCleanup(panel.deleteLater)
             panel.open()
             try:
-                buttons = [b for b in panel.findChildren(QPushButton) if b.text() == "蓝牙管理"]
-                self.assertEqual(len(buttons), int(allowed))
+                items = panel.nav.findItems("蓝牙", Qt.MatchExactly)
+                self.assertEqual(len(items), int(allowed))
                 if allowed:
-                    buttons[0].click()
-                    self.assertEqual(panel.center.nav.currentItem().text(), "蓝牙")
+                    panel.nav.setCurrentItem(items[0])
+                    self.assertEqual(panel.nav.currentItem().text(), "蓝牙")
             finally:
                 panel.reject()
 

@@ -2,12 +2,12 @@
 import re
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QCheckBox, QLineEdit, QVBoxLayout, QHBoxLayout
+from PySide6.QtWidgets import QCheckBox, QFrame, QLineEdit, QVBoxLayout, QHBoxLayout
 
 from device_policy import security
 from peripherals import connected
 from usb import shared_paths
-from visual import button, label
+from visual import Sheet, button, label
 
 SWITCHES = {"microphone": "麦克风", "printer": "打印机", "drive": "已挂载的 USB 存储",
             "camera": "USB 摄像头（单台）"}
@@ -90,14 +90,20 @@ def redirect_args(profile, policy, channels):
     return args
 
 
-class RedirectDialog(QDialog):
+class RedirectDialog(Sheet):
     def __init__(self, parent, profile, draft):
         super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
         self.profile = profile
         self.setMinimumWidth(430)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(14)
         layout.addWidget(label("外设重定向", "title"))
+        group = QFrame()
+        group.setObjectName("deviceGroup")
+        switches = QVBoxLayout(group)
+        switches.setContentsMargins(14, 8, 14, 8)
+        layout.addWidget(group)
         values = profile.get("redirect", EMPTY)
         policy = security(draft)
         self.boxes = {}
@@ -105,7 +111,7 @@ class RedirectDialog(QDialog):
             suffix = "" if permitted(key, policy) else "  ·  策略已禁用"
             box = self.boxes[key] = QCheckBox(name + suffix)
             box.setChecked(values[key])
-            layout.addWidget(box)
+            switches.addWidget(box)
         layout.addWidget(label("指定 USB 外设" + ("" if policy["usb"] else "  ·  策略已禁用")))
         self.usb = QLineEdit(values["usb"])
         self.usb.setPlaceholderText("厂商号:产品号，留空关闭")

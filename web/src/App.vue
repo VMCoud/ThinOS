@@ -15,7 +15,7 @@ export function useTheme() {
 
 <script setup>
 import { nextTick, onUnmounted, shallowRef } from 'vue'
-import { CircleCheck, LogOut, Moon, ShieldCheck, Sun } from '@lucide/vue'
+import { CircleCheck, KeyRound, LogOut, Moon, ShieldCheck, Sun } from '@lucide/vue'
 import LoginPanel from './LoginPanel.vue'
 import DesktopList from './DesktopList.vue'
 import StartupPanel from './StartupPanel.vue'
@@ -122,7 +122,7 @@ function submitProfile(profile) {
         <component :is="light ? Moon : Sun" :size="18" aria-hidden="true" />
         <span>{{ themeLabel }}</span>
       </button>
-      <button v-if="config" class="logout" :disabled="busy || !!base" @click="openCredentials">修改密码</button>
+      <button v-if="config" class="logout" :disabled="busy || !!base" @click="openCredentials"><KeyRound :size="16" aria-hidden="true" />修改密码</button>
       <button v-if="config" class="logout" :disabled="busy" @click="logout()"><LogOut :size="17" />退出</button>
     </div>
   </header>
@@ -145,7 +145,7 @@ function submitProfile(profile) {
     <dialog v-if="changing" ref="credentials" class="panel credentials" aria-labelledby="change-title"
             @cancel.prevent="!busy && credentials.close()" @close="changing = false">
       <form @submit.prevent="submitCredentials">
-        <h2 id="change-title">修改管理员密码</h2>
+        <h2 id="change-title" class="dialog-title"><KeyRound :size="21" aria-hidden="true" />修改管理员密码</h2>
         <p>保存后，所有管理员会话都需要重新登录。</p>
         <label>当前密码<input name="current" type="password" autocomplete="current-password" required></label>
         <label>新密码<input name="next" type="password" placeholder="至少 8 个字符" autocomplete="new-password" required minlength="8"></label>

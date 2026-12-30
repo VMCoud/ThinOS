@@ -2,11 +2,11 @@
 import re
 from shutil import which
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer
+from PySide6.QtCore import QProcess, QProcessEnvironment, QSize, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtNetwork import QNetworkInterface
-from PySide6.QtWidgets import (QCheckBox, QDialog, QGridLayout, QHBoxLayout, QListWidget,
-                               QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QListWidget,
+                               QListWidgetItem, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
 from camera import Camera
 from hardware import Hardware
@@ -24,8 +24,8 @@ from input_devices import Keyboard, Mouse
 from network import IPSettings, Wired, Wireless
 from power import ACTIONS, Power
 
-from visual import button, label
-from settings import DisplayRow, NetworkRow, PerformanceDialog
+from visual import Sheet, WindowDot, button, device_icon, label
+from settings import Controls, DisplayRow, NetworkRow, PerformanceDialog
 
 
 def device_info():
@@ -57,43 +57,78 @@ def volume_percent(tool, output):
     raise ValueError("无法解析输出音量")
 
 
-class DevicePanel(QDialog):
-    def __init__(self, parent, *, draft=None, policy=None):
+class DevicePanel(Sheet):
+    def __init__(self, parent, *, draft=None, policy=None, reconnect=None):
         flags = Qt.Dialog | Qt.FramelessWindowHint
         if policy is not None:
             flags |= Qt.WindowStaysOnTopHint
         super().__init__(parent, flags)
         self.setWindowTitle("设备设置")
-        self.resize(850, 610)
+        self.setObjectName("deviceSettings")
+        self.resize(900, 660)
         self.performance = None
         self.process = None
         self.permissions = {}
         self.controls_list = []
         self.update_pages = {}
         self.network = self.display = None
+        self.viewer_policy = policy
         self.admin = policy is None
         allowed = dict.fromkeys(LABELS, True) if self.admin else policy
         self.output = allowed["audio"]
-        root = QVBoxLayout(self)
-        root.setContentsMargins(22, 18, 22, 18)
-        root.setSpacing(14)
-        root.addWidget(label("设备设置", "title"))
-        content = QHBoxLayout()
-        content.setSpacing(20)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        sidebar = QFrame()
+        sidebar.setObjectName("deviceSidebar")
+        sidebar.setFixedWidth(196)
+        rail = QVBoxLayout(sidebar)
+        rail.setContentsMargins(10, 0, 10, 10)
+        rail.setSpacing(0)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(6, 0, 0, 0)
+        title_row.setSpacing(0)
+        title_row.addWidget(WindowDot("关闭设备设置", "#ff6059", "close", self.reject))
+        heading = label("设备设置", "sidebarTitle")
+        heading.setFixedHeight(60)
+        title_row.addWidget(heading, 1)
+        rail.addLayout(title_row)
         self.nav = QListWidget()
-        self.nav.setFixedWidth(160)
+        self.nav.setObjectName("deviceNav")
+        self.nav.setIconSize(QSize(22, 22))
+        self.nav.setSpacing(1)
+        self.nav.setUniformItemSizes(True)
+        self.nav.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.nav.setAccessibleName("设置类别")
-        content.addWidget(self.nav)
+        self.nav.viewport().setCursor(Qt.PointingHandCursor)
+        rail.addWidget(self.nav)
+        root.addWidget(sidebar)
+
+        content = QVBoxLayout()
+        content.setSpacing(0)
+        title_bar = QFrame()
+        title_bar.setObjectName("deviceHeader")
+        header = QHBoxLayout(title_bar)
+        header.setContentsMargins(20, 0, 20, 0)
+        self.page_title = label("", "deviceTitle")
+        self.page_title.setFixedHeight(60)
+        header.addWidget(self.page_title, 1)
+        self.refresh_button = button("刷新", self.refresh, glyph="refresh")
+        header.addWidget(self.refresh_button)
+        content.addWidget(title_bar)
         self.pages = QStackedWidget()
         content.addWidget(self.pages, 1)
         root.addLayout(content, 1)
+
         overview = self.page("本机概览")
-        overview.insertWidget(0, label("显示器与网络地址", "section"))
+        details = self.group(overview)
+        details.addWidget(label("显示器与网络地址", "section"))
         self.info = QListWidget()
-        self.info.setMinimumHeight(160)
-        overview.insertWidget(1, self.info)
+        self.info.setIconSize(QSize(20, 20))
+        self.info.setHorizontalScrollMode(QListWidget.ScrollPerPixel)
+        details.addWidget(self.info)
         if self.output:
-            self.volume(overview)
+            self.volume(self.group(overview))
         if allowed["network"] or allowed["wifi"]:
             sections = []
             if allowed["network"]:
@@ -102,7 +137,7 @@ class DevicePanel(QDialog):
             if allowed["wifi"]:
                 sections.append(Wireless(allowed["network"]))
             if allowed["network"]:
-                sections.append(IPSettings(tuple(sections)))
+                sections.insert(0, IPSettings(tuple(sections)))
             self.page("网络", *sections)
         if self.output or allowed["microphone"]:
             mixers = [Mixer(key == "microphone") for key in ("audio", "microphone") if allowed[key]]
@@ -111,7 +146,9 @@ class DevicePanel(QDialog):
             self.display = DisplayRow()
             self.page("显示", self.display, Layout(self.display))
         if allowed["bluetooth"]:
-            self.page("蓝牙", Bluetooth())
+            if reconnect is None and parent is not None:
+                reconnect = getattr(parent.window(), "reconnect", None)
+            self.page("蓝牙", Bluetooth(reconnect))
         if allowed["input"]:
             self.page("鼠标和键盘", Mouse(), Keyboard())
         if any(allowed[key] for key in ("idle", *ACTIONS)):
@@ -129,15 +166,17 @@ class DevicePanel(QDialog):
             self.policy_page(draft)
             if parent and hasattr(parent.window(), "api"):
                 self.page("集中管理", Binding(parent.window()))
-        footer = QHBoxLayout()
-        self.refresh_button = button("刷新", self.refresh)
-        footer.addWidget(self.refresh_button)
+        actions = QFrame()
+        actions.setObjectName("deviceFooter")
+        footer = QHBoxLayout(actions)
+        footer.setContentsMargins(20, 10, 20, 10)
         if self.admin:
-            self.performance_button = button("远程桌面性能", self.open_performance)
+            self.performance_button = button("远程桌面性能", self.open_performance, glyph="desktop")
             footer.addWidget(self.performance_button)
         footer.addStretch()
         footer.addWidget(button("关闭", self.reject, "primary"))
-        root.addLayout(footer)
+        content.addWidget(actions)
+        self.nav.currentTextChanged.connect(self.page_title.setText)
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.pages.currentChanged.connect(self.refresh)
         self.nav.setCurrentRow(0)
@@ -146,8 +185,26 @@ class DevicePanel(QDialog):
         self.poll.timeout.connect(self.poll_audio)
         self.poll.start(5000)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        bounds = self.screen().availableGeometry()
+        self.resize(self.size().boundedTo(bounds.size()))
+        frame = self.frameGeometry()
+        frame.moveCenter(bounds.center())
+        self.move(frame.topLeft())
+
+    @staticmethod
+    def group(layout):
+        box = QFrame()
+        box.setObjectName("deviceGroup")
+        group = QVBoxLayout(box)
+        group.setContentsMargins(16, 14, 16, 14)
+        group.setSpacing(12)
+        layout.insertWidget(layout.count() - 1, box)
+        return group
+
     def page(self, title, *widgets):
-        self.nav.addItem(title)
+        self.nav.addItem(QListWidgetItem(device_icon(title), title))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
@@ -155,24 +212,26 @@ class DevicePanel(QDialog):
         page = QWidget()
         page.setObjectName("settingsPage")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(4, 4, 14, 4)
-        layout.setSpacing(18)
+        layout.setContentsMargins(20, 14, 20, 18)
+        layout.setSpacing(12)
+        layout.addStretch()  # Keep groups at the top even on short pages.
         for widget in widgets:
-            layout.addWidget(widget)
+            if isinstance(widget, Controls) and widget.heading.text() == title:
+                widget.heading.hide()
+            self.group(layout).addWidget(widget)
             if hasattr(widget, "stop"):
                 self.controls_list.append(widget)
-        layout.addStretch()
         scroll.setWidget(page)
         index = self.pages.addWidget(scroll)
         self.update_pages[index] = [w for w in widgets if hasattr(w, "refresh")]
         return layout
 
     def policy_page(self, draft):
-        layout = self.page("用户权限")
-        layout.insertWidget(0, label("允许普通用户操作", "section"))
-        layout.insertWidget(1, label("关闭后在管理员页面保存配置，权限才会生效。", "muted"))
+        layout = self.group(self.page("用户权限"))
+        layout.addWidget(label("允许普通用户操作", "section"))
+        layout.addWidget(label("关闭后在管理员页面保存配置，权限才会生效。", "muted"))
         grid = QGridLayout()
-        layout.insertLayout(2, grid)
+        layout.addLayout(grid)
         current = permissions(draft)
 
         def changed():
@@ -190,7 +249,6 @@ class DevicePanel(QDialog):
                 widget.refresh()
 
     def volume(self, layout):
-        layout.takeAt(layout.count() - 1)
         layout.addWidget(label("默认输出音量 · 仅影响本机", "section"))
         row = QHBoxLayout()
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -205,6 +263,7 @@ class DevicePanel(QDialog):
         row.addWidget(self.apply)
         layout.addLayout(row)
         self.status = label("", "muted")
+        self.status.setWordWrap(True)
         layout.addWidget(self.status)
 
     def open_performance(self):
@@ -217,7 +276,13 @@ class DevicePanel(QDialog):
 
     def refresh(self):
         self.info.clear()
-        self.info.addItems(list(device_info()))
+        for line in device_info():
+            glyph = "显示" if line.startswith("显示器") else "网络"
+            item = QListWidgetItem(device_icon(glyph), line)
+            item.setToolTip(line)
+            self.info.addItem(item)
+        rows = min(6, max(2, self.info.count()))
+        self.info.setFixedHeight(rows * max(32, self.info.sizeHintForRow(0)) + 16)
         for widget in self.update_pages.get(self.pages.currentIndex(), []):
             if widget.isEnabled():
                 widget.refresh()

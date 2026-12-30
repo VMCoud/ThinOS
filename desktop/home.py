@@ -6,12 +6,13 @@ from PySide6.QtWidgets import (
 )
 
 from moonlight_host import HostProbe
-from quick_panel import QuickButton
+from quick_panel import DeviceButton
 from visual import Card, Clock, EmptyArt, button, label
 
 
 class Home(QWidget):
     openRequested = Signal(dict)
+    phoneRequested = Signal(str)
     adminRequested = Signal()
     cancelRequested = Signal()
 
@@ -32,13 +33,23 @@ class Home(QWidget):
         self.clock = Clock()
         root.addWidget(self.clock)
         row = QHBoxLayout()
-        row.addWidget(label("远程桌面", "title"))
+        row.addWidget(label("远程桌面", "libraryTitle"))
         row.addStretch()
+        self.phone_serial = ""
+        self.phone_card = button("", lambda: self.phoneRequested.emit(self.phone_serial), "primary", "phone")
+        self.phone_button = button("手机投屏", lambda: self.phoneRequested.emit(""), "phoneEntry", "phone")
+        self.phone_button.setToolTip("打开手机投屏窗口 · USB、网络 ADB 或无线调试")
+        for item in (self.phone_card, self.phone_button):
+            item.hide()
+            row.addWidget(item)
         self.prev = button("", lambda: self.turn(-1), glyph="prev")
         self.next = button("", lambda: self.turn(1), glyph="next")
-        self.prev.setAccessibleName("上一页")
-        self.next.setAccessibleName("下一页")
-        self.indicator = label("", "muted")
+        for pager, title in ((self.prev, "上一页"), (self.next, "下一页")):
+            pager.setObjectName("pager")
+            pager.setFixedSize(34, 34)
+            pager.setAccessibleName(title)
+            pager.setToolTip(title)
+        self.indicator = label("", "pageCount")
         row.addWidget(self.prev)
         row.addWidget(self.indicator)
         row.addWidget(self.next)
@@ -72,7 +83,11 @@ class Home(QWidget):
         self.stack.addWidget(panel)
         self.stack.setCurrentIndex(1)
         root.addWidget(self.stack, 1)
-        footer = QHBoxLayout()
+        shelf = QFrame()
+        shelf.setObjectName("homeShelf")
+        footer = QHBoxLayout(shelf)
+        footer.setContentsMargins(16, 3, 6, 3)
+        footer.setSpacing(12)
         self.note = label("", "muted")
         self.note.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.note.setWordWrap(True)
@@ -83,10 +98,22 @@ class Home(QWidget):
         self.action = button("取消", self.cancelRequested.emit)
         self.action.hide()
         footer.addWidget(self.action)
-        self.quick = QuickButton()
-        footer.addWidget(self.quick)
-        self.note.setFixedHeight(50)
-        root.addLayout(footer)
+        self.device_button = DeviceButton()
+        footer.addWidget(self.device_button)
+        self.note.setFixedHeight(42)
+        root.addWidget(shelf)
+
+    def show_phones(self, allowed, devices, preferred):
+        self.phone_button.setVisible(allowed)
+        online = [d for d in devices if d.state == "device"]
+        selected = next((d for d in online if d.serial == preferred), online[0] if online else None)
+        self.phone_serial = selected.serial if selected else ""
+        self.phone_card.setVisible(allowed and bool(selected))
+        if selected:
+            title = self.phone_card.fontMetrics().elidedText(selected.name, Qt.ElideRight, 130)
+            self.phone_card.setText(f"{title} · {selected.transport} 投屏")
+            self.phone_card.setToolTip(f"{selected.name} · {selected.transport}")
+        self.phone_button.setText(f"手机投屏 ({len(online)})" if online else "手机投屏")
 
     def message(self, text="", action=""):
         self.note.setText(text or ("方向键  选择桌面        Enter  连接        Esc  取消" if self.cards else ""))
@@ -192,6 +219,8 @@ class Home(QWidget):
 
     def set_busy(self, busy):
         self.busy = busy
+        self.phone_card.setEnabled(not busy)
+        self.phone_button.setEnabled(not busy)
         self.gallery.setEnabled(not busy)
         self.prev.setEnabled(not busy and self.page > 0)
         self.next.setEnabled(not busy and (self.page+1)*self.capacity < len(self.profiles))

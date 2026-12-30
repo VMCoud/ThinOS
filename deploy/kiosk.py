@@ -203,6 +203,8 @@ def server_ready():
 
 
 def session():
+    import runpy
+    runpy.run_path(str(ROOT / "desktop/cursor_theme.py"))["configure"](True)
     os.environ["QT_QPA_PLATFORM"] = "xcb"
     with subprocess.Popen(["/usr/bin/openbox", "--sm-disable", "--config-file", WM]) as wm:
         try:

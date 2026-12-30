@@ -10,17 +10,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 from config_api import ConfigAPI, endpoint, valid_token
 from editor import Editor, Prompt
 from home import Home
+from bluetooth import Reconnect
 from device_policy import security, viewer_policy
-from quick_panel import QuickPanel
+from device import DevicePanel
 from remote_control import RemoteControl
 from redirection import grants
 from session_toolbar import SessionToolbar
 from moonlight import MoonlightSession
+from scrcpy import ScrcpySession
+from scrcpy_devices import DeviceHub
+from scrcpy_settings import PhoneDialog, preferences, save_connection
 from visual import Brand, apply_style, background, button, icon, label, set_theme
 
 IDLE_SECONDS = 120
@@ -41,7 +45,10 @@ class Launcher(QWidget):
         self.stream = MoonlightSession(self)
         self.active_session = self.session
         self.rdp_grants = {}
-        for handler in (self.session, self.stream):
+        self.phones = DeviceHub(self)
+        self.reconnect = Reconnect(self)
+        self.phone = ScrcpySession(self.phones, self)
+        for handler in (self.session, self.stream, self.phone):
             handler.status.connect(self.session_status)
             handler.finished.connect(self.session_finished)
         self.data = None
@@ -55,8 +62,13 @@ class Launcher(QWidget):
         self.countdown = None
         self.backdrop_key = None
         self.root = QVBoxLayout(self)
-        self.root.setSpacing(12)
-        header = QHBoxLayout()
+        self.root.setContentsMargins(0, 0, 0, 0)
+        self.root.setSpacing(0)
+        menu = QFrame()
+        menu.setObjectName("menuBar")
+        header = QHBoxLayout(menu)
+        header.setContentsMargins(22, 3, 16, 3)
+        header.setSpacing(6)
         header.addWidget(Brand())
         header.addStretch()
         self.service = label("正在同步…", "muted")
@@ -67,12 +79,17 @@ class Launcher(QWidget):
         header.addWidget(self.theme_button)
         self.unlock_button = button("管理员", self.unlock, glyph="lock")
         header.addWidget(self.unlock_button)
-        self.root.addLayout(header)
+        self.root.addWidget(menu)
         self.stack = QStackedWidget()
         self.home = Home()
-        self.quick_panel = None
-        self.home.quick.clicked.connect(self.open_quick)
-        self.home.quick.setEnabled(False)
+        self.phones.changed.connect(self.show_phones)
+        self.phones.connected.connect(save_connection)
+        self.phones.arrived.connect(self.phone_arrived)
+        self.phone_dialog = None
+        self.home.phoneRequested.connect(self.open_phone)
+        self.device_panel = None
+        self.home.device_button.clicked.connect(self.open_device)
+        self.home.device_button.setEnabled(False)
         self.stack.addWidget(self.home)
         self.root.addWidget(self.stack, 1)
         self.home.openRequested.connect(self.connect_profile)
@@ -88,37 +105,88 @@ class Launcher(QWidget):
         QApplication.instance().installEventFilter(self)
         self.poll()
 
-    def open_quick(self):
-        if self.quick_panel:
-            current = self.quick_panel.center or self.quick_panel
-            current.raise_()
-            current.activateWindow()
+    def show_phones(self):
+        devices = () if self.phones.error else self.phones.devices.values()
+        self.home.show_phones(self.phones.allowed, devices, preferences()["preferred"])
+
+    def phone_arrived(self, serial):
+        options = preferences()
+        if (options["auto"] and options["preferred"] == serial and not self.device_panel
+                and self.countdown is None and not QApplication.activeModalWidget()):
+            self.open_phone(serial)
+
+    def open_phone(self, serial):
+        if (not self.phones.allowed or self.busy or self.editor or self.unlock_box
+                or self.password_box or not self.online):
+            return
+        if not serial:
+            self.cancel_countdown()
+            if not self.phone_dialog:
+                dialog = self.phone_dialog = PhoneDialog(self.phones, self)
+                dialog.page.requested.connect(self.open_phone)
+                dialog.finished.connect(self.phone_closed)
+                dialog.finished.connect(dialog.deleteLater)
+            self.phone_dialog.open()
+            self.phone_dialog.raise_()
+            self.phone_dialog.activateWindow()
+            return
+        device = self.phones.devices.get(serial)
+        if not device or device.state != "device" or self.phones.error:
+            self.home.message("请确认手机已连接并授权调试")
+            return
+        self.cancel_countdown()
+        if self.device_panel:
+            self.device_panel.accept()
+        self.active_session = self.phone
+        options = preferences()
+        self.begin_connection("正在启动 iDroid…" if options["idroid"] else "正在启动 Android 投屏…")
+        self.phone.start(device, options)
+
+    def phone_closed(self):
+        if self.sender() is self.phone_dialog:
+            self.phone_dialog = None
+
+    def open_device(self):
+        if self.phone_dialog:
+            self.phone_dialog.reject()
+        if self.device_panel:
+            self.device_panel.raise_()
+            self.device_panel.activateWindow()
             return
         if self.editor or self.data is None:
             return
         self.cancel_countdown()
         # Openbox raises a transient dialog's full-screen parent with it.
-        panel = self.quick_panel = QuickPanel(None if self.busy else self, viewer_policy(self.data))
+        panel = self.device_panel = DevicePanel(None if self.busy else self, policy=viewer_policy(self.data),
+                                                reconnect=self.reconnect)
+        if self.busy:
+            panel.setScreen(self.screen())
 
-        panel.finished.connect(self.quick_closed)
+        panel.finished.connect(self.device_closed)
         panel.finished.connect(panel.deleteLater)
         panel.open()
-        bounds = self.screen().availableGeometry()
-        panel.move(bounds.right() - panel.width() - 24, max(bounds.top(), bounds.bottom() - panel.height() - 24))
 
-    def quick_closed(self):
-        self.quick_panel = None
-        self.home.quick.refresh()
+    def device_closed(self):
+        self.device_panel = None
+        self.home.device_button.refresh()
 
     def update_policy(self):
         current = viewer_policy(self.data)
-        if self.quick_panel and self.quick_panel.permissions != current:
-            self.quick_panel.reject()
-        quick = self.home.quick
-        quick.setEnabled(self.data is not None)
-        quick.allowed = current["audio"]
-        quick.sound = ""
-        quick.refresh()
+        allowed = current["security"]["scrcpy"]
+        if not allowed and self.busy and self.active_session is self.phone:
+            self.cancel()
+        if not allowed and self.phone_dialog:
+            self.phone_dialog.reject()
+        self.phones.enable(allowed)
+        self.reconnect.enable(current["bluetooth"])
+        self.show_phones()
+        if self.device_panel and self.device_panel.viewer_policy != current:
+            self.device_panel.reject()
+        status = self.home.device_button
+        status.setEnabled(self.data is not None)
+        status.allowed = current["audio"]
+        status.sound = ""
+        status.refresh()
         for bar in self.findChildren(SessionToolbar):
             bar.set_audio_allowed(current["audio"])
             bar.set_monitor_allowed(current["security"]["monitor"])
@@ -136,7 +204,7 @@ class Launcher(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         margin = max(38, int(self.width()*.061), (self.width()-1560)//2)
-        self.root.setContentsMargins(margin, min(40, self.height()//30), margin, 20)
+        self.stack.setContentsMargins(margin, min(26, self.height() // 48), margin, 16)
 
     def paintEvent(self, event):
         key = (self.size(), self.devicePixelRatioF(), self.editor is None, bool(self.property("light")))
@@ -171,11 +239,15 @@ class Launcher(QWidget):
         if not self.windowed:
             event.ignore()
             return
-        if self.quick_panel:
-            self.quick_panel.reject()
+        if self.device_panel:
+            self.device_panel.reject()
         if self.editor and self.editor.device_panel:
             self.editor.device_panel.reject()
-        self.home.quick.reader.kill()
+        if self.phone_dialog:
+            self.phone_dialog.reject()
+        self.phones.enable(False)
+        self.reconnect.stop()
+        self.home.device_button.reader.kill()
         QApplication.instance().removeEventFilter(self)
         self.poll_timer.stop()
         self.timer.stop()
@@ -430,6 +502,12 @@ class Launcher(QWidget):
         box.open()
 
     def begin_connection(self, message):
+        if self.phone_dialog:
+            if self.active_session is self.phone:
+                self.phone_dialog.page.setEnabled(False)
+                self.phone_dialog.footer.setEnabled(False)
+            else:
+                self.phone_dialog.reject()
         self.busy = True
         self.home.message(message, "断开连接")
         self.home.set_busy(True)
@@ -437,12 +515,18 @@ class Launcher(QWidget):
 
     def session_status(self, text):
         if self.busy and not self.stopping:
+            if self.phone_dialog and self.sender() is self.phone and self.phone.proc:
+                self.phone_dialog.accept()
             self.home.message(text, "断开连接")
 
     def session_finished(self, text):
+        if self.phone_dialog:
+            self.phone_dialog.page.setEnabled(True)
+            self.phone_dialog.footer.setEnabled(True)
+            self.phone_dialog.page.detail.setText(text)
         self.rdp_grants = {}
-        if self.quick_panel:
-            self.quick_panel.reject()
+        if self.device_panel:
+            self.device_panel.reject()
         self.busy = self.stopping = False
         self.home.set_busy(False)
         self.unlock_button.setEnabled(True)

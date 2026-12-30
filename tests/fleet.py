@@ -116,6 +116,18 @@ def run(root, exe, stack, operations=None):
     page.goto(base)
     page.fill("#secret", credentials["password"])
     page.press("#secret", "Enter")
+    page.locator("nav").wait_for()
+    page.set_viewport_size(dict(width=360, height=640))
+    nav = page.locator("nav button")
+    for mode in ("light", "dark"):
+        assert page.locator("html").evaluate("el => getComputedStyle(el).colorScheme") == mode
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert nav.evaluate_all("buttons => buttons.every(b => b.scrollWidth <= b.clientWidth)")
+        nav.last.click()
+        assert nav.last.get_attribute("aria-current") == "page"
+        nav.first.click()
+        page.locator(".heading .theme-toggle").click()
+    page.set_viewport_size(dict(width=1280, height=720))
     page.get_by_role("button", name="管理终端", exact=True).click()
     for count in (2,1):
         page.get_by_role("button", name="批准", exact=True).first.click()

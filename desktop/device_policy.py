@@ -12,6 +12,7 @@ DEFAULTS = {key: key in {"wifi", "audio", "microphone", "display", "shutdown", "
 
 
 SECURITY_LABELS = {
+    "scrcpy": "Android 投屏与控制",
     "peripherals": "查看外部设备", "storage": "使用 USB 存储",
     "printing": "管理本机打印机", "preview": "预览本机摄像头",
     "hardware": "查看硬件信息", "monitor": "查看性能监控",
@@ -19,14 +20,14 @@ SECURITY_LABELS = {
     "microphone": "重定向麦克风", "printer": "重定向打印机",
     "camera": "重定向 USB 摄像头", "usb": "重定向指定 USB 外设",
 }
-SECURITY = {key: key in {"hardware", "monitor", "clipboard", "peripherals"}
+SECURITY = {key: key in {"hardware", "monitor", "clipboard", "peripherals", "scrcpy"}
             for key in SECURITY_LABELS}
 
 
 def security(config):
     if config is None:
         return dict.fromkeys(SECURITY, False)
-    return config.get("securityPolicy", SECURITY).copy()
+    return SECURITY | config.get("securityPolicy", {})
 
 
 def viewer_policy(config):

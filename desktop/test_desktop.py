@@ -242,6 +242,25 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(w.data["profiles"], [])
         self.assertFalse(w.data["devicePolicy"]["audio"])
 
+    def assert_centered(self, panel, screen):
+        bounds = screen.availableGeometry()
+        self.assertTrue(bounds.contains(panel.frameGeometry()), panel.frameGeometry())
+        self.assertEqual(panel.frameGeometry().center(), bounds.center())
+        self.assertEqual(panel.page_title.text(), "本机概览")
+        self.assertTrue(panel.page_title.isVisible())
+
+    def test_home_opens_device_settings_directly(self):
+        from device import DevicePanel
+        from scrcpy_settings import PhoneSettings
+        w = self.show()
+        w.home.device_button.click()
+        panel = self.app.activeModalWidget()
+        self.assertIsInstance(panel, DevicePanel)
+        self.assertIs(panel.parentWidget(), w)
+        self.assertIsNone(panel.findChild(PhoneSettings))
+        self.assert_centered(panel, w.screen())
+        panel.reject()
+
     def test_session_settings_do_not_raise_launcher(self):
         from PySide6.QtWidgets import QPushButton
         from session_toolbar import SessionToolbar
@@ -253,31 +272,26 @@ class LauncherTests(unittest.TestCase):
                 w.active_session = session
                 w.begin_connection("测试会话")
                 bar = SessionToolbar(w, "host")
-                settings = next(b for b in bar.findChildren(QPushButton) if b.accessibleName() == "快捷设置")
+                settings = next(b for b in bar.findChildren(QPushButton) if b.accessibleName() == "设备设置")
                 settings.click()
-                panel = w.quick_panel
+                panel = w.device_panel
                 try:
                     self.assertTrue(panel.isVisible())
                     self.assertIsNone(panel.windowHandle().transientParent())
                     with patch.object(panel, "activateWindow") as activate:
                         settings.click()
                         activate.assert_called_once()
-                    self.assertIs(w.quick_panel, panel)
-                    panel.open_center("声音")
-                    self.assertIs(panel.center.parentWidget(), panel)
-                    QTest.keyClick(panel.center, Qt.Key_Escape)
-                    self.assertIsNone(panel.center)
+                    self.assertIs(w.device_panel, panel)
+                    self.assert_centered(panel, bar.screen())
+                    self.assertFalse(panel.admin)
                     QTest.keyClick(panel, Qt.Key_Escape)
-                    self.assertIsNone(w.quick_panel)
+                    self.assertIsNone(w.device_panel)
                     self.assertTrue(w.busy)
                     self.assertEqual(w.session.stops, 0)
                 finally:
                     w.session_finished("")
                     bar.shutdown()
                     QTest.qWait(10)
-        w.home.quick.click()
-        self.assertIs(w.quick_panel.parentWidget(), w)
-        w.quick_panel.reject()
 
     def test_policy_draft_and_live_revocation(self):
         w = self.show()
@@ -291,13 +305,53 @@ class LauncherTests(unittest.TestCase):
         w.save(e.draft)
         self.wait_for(lambda: w.data["revision"] == 2)
         w.lock()
-        w.home.quick.click()
-        self.assertFalse(w.quick_panel.permissions["audio"])
-        self.assertTrue(w.quick_panel.permissions["display"])
+        w.home.device_button.click()
+        self.assertFalse(w.device_panel.viewer_policy["audio"])
+        self.assertTrue(w.device_panel.viewer_policy["display"])
         updated = copy.deepcopy(w.data)
         updated["devicePolicy"]["display"] = False
         w.sync(updated)
-        self.assertIsNone(w.quick_panel)
+        self.assertIsNone(w.device_panel)
+
+    def test_focus_preserves_control_metrics(self):
+        from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QSpinBox, QWidget
+        from visual import set_theme
+
+        dialog = QWidget()
+        self.addCleanup(set_theme, self.app, True)
+        self.addCleanup(dialog.close)
+        layout = QHBoxLayout(dialog)
+        controls = [QPushButton("连接"), QLineEdit("ThinOS"), QComboBox(), QSpinBox()]
+        for control in controls:
+            layout.addWidget(control)
+        dialog.show()
+        for light in (True, False):
+            set_theme(self.app, light)
+            controls[0].setFocus()
+            self.app.processEvents()
+            expected = [item.sizeHint() for item in controls]
+            for control in controls[1:]:
+                control.setFocus()
+                self.app.processEvents()
+                self.assertTrue(control.hasFocus())
+                self.assertEqual([item.sizeHint() for item in controls], expected)
+
+    def test_desktop_surfaces_in_both_themes(self):
+        w = self.show()
+        for _ in range(2):
+            self.assertLessEqual(w.theme_button.height(), 36)
+            self.assertFalse(w.home.device_button.icon().isNull())
+            w.unlock_button.click()
+            prompt = w.unlock_box
+            self.assertFalse(prompt.mask().isEmpty())
+            self.assertFalse(prompt.mask().contains(prompt.rect().topLeft()))
+            self.assertTrue(prompt.mask().contains(prompt.rect().center()))
+            prompt.reject()
+            w.theme_button.click()
+            self.app.processEvents()
+        editor = self.unlock()
+        self.assertLessEqual(editor.items.sizeHintForRow(0), 40)
+        self.assertTrue(editor.rect().contains(editor.content.geometry()))
 
     def test_theme_and_device_access(self):
         from device import DevicePanel
@@ -322,6 +376,7 @@ class LauncherTests(unittest.TestCase):
             e.device_button.click()
             panel = e.device_panel
             self.assertTrue(panel.isVisible())
+            self.assert_centered(panel, w.screen())
             self.assertGreater(panel.info.count(), 0)
             self.assertFalse(panel.apply.isEnabled())
             self.assertFalse(panel.slider.isEnabled())
@@ -470,6 +525,49 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(w.session.count, 0)
         w.stream.finished.emit("")
         self.assertFalse(w.busy)
+
+    def test_connection_keeps_home_and_card_content_still(self):
+        import visual
+        from PySide6.QtCore import QPointF
+
+        w = self.show(fixture(1))
+        home = w.home
+        card = home.cards[0]
+        draw_monitor = visual.monitor
+
+        def snapshot():
+            self.app.processEvents()
+            positions = []
+
+            def draw_icon(painter, x, y, width):
+                positions.append(painter.worldTransform().map(QPointF(x, y)).y())
+                draw_monitor(painter, x, y, width)
+
+            with patch.object(visual, "monitor", draw_icon):
+                card.grab()
+            self.assertTrue(positions)
+            widgets = (home.clock, card, home.note)
+            return positions[-1], [(item.mapTo(w, item.rect().topLeft()).y(), item.height())
+                                   for item in widgets]
+
+        for size in ((1024, 768), (1920, 1080)):
+            w.resize(*size)
+            QTest.qWait(20)
+            before = snapshot()
+            QTest.mousePress(card, Qt.LeftButton)
+            pressed = snapshot()
+            QTest.mouseRelease(card, Qt.LeftButton)
+            prompt = self.app.activeModalWidget()
+            self.assertEqual(snapshot(), before)
+            prompt.field.setText("test-only")
+            QTest.mouseClick(prompt.go, Qt.LeftButton)
+            self.assertTrue(w.busy)
+            self.assertEqual(snapshot(), before)
+            home.action.click()
+            self.assertFalse(w.busy)
+            self.assertEqual(snapshot(), before)
+            with self.subTest(size=size):
+                self.assertEqual(pressed, before)
 
     def test_navigation_session_and_disconnect(self):
         w = self.show()

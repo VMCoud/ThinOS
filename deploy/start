@@ -116,6 +116,8 @@ def run(args, parser):
                 checkpoint()
                 time.sleep(.2)
             return server.returncode
+        import runpy
+        runpy.run_path(str(ROOT / "desktop/cursor_theme.py"))["configure"](args.openbox)
         if args.openbox:
             spawn("openbox", "--sm-disable")
         os.environ["QT_QPA_PLATFORM"] = "xcb"

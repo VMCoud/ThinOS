@@ -45,7 +45,8 @@ def volume_level(text):
 
 BAR_STYLE = Template("""
 #sessionBar QLabel { color: $ink; font-size: 13px; background: transparent; }
-#sessionBar QLabel#stats { background: $panel; padding: 8px 12px; }
+#sessionBar QLabel#stats { background: $panel; padding: 8px 12px; border: 1px solid $rule; }
+#sessionBar QLabel#connectionDetail { background: $field; padding: 10px 12px; border-radius: 11px; }
 #sessionBar QLabel#protocol { font-size: 14px; font-weight: 600; }
 #sessionBar QLabel#summary { color: $muted; font-size: 12px; }
 #sessionBar QLabel#onlineDot { background: #30c56b; border-radius: 4px; }
@@ -53,7 +54,7 @@ BAR_STYLE = Template("""
 #sessionBar QFrame#soundGroup {
     background: $base; border: 1px solid $rule; border-radius: 18px;
 }
-#sessionBar QLabel#level { font-size: 13px; font-weight: 600; }
+#sessionBar QLabel#level { color: $accent; font-size: 13px; font-weight: 600; }
 #sessionBar QPushButton {
     color: $ink; background: transparent; padding: 0; min-height: 34px;
     border: none; border-radius: 17px; font-size: 14px;
@@ -64,17 +65,19 @@ BAR_STYLE = Template("""
 #sessionBar QPushButton:disabled { background: transparent; }
 #sessionBar QPushButton#disconnect { background: $danger_bg; }
 #sessionBar QPushButton#disconnect:hover { background: $danger_hover; }
-#sessionBar QPushButton#disconnect:pressed { background: $danger_hover; }
+#sessionBar QPushButton#disconnect:pressed { background: $danger_pressed; }
 #sessionBar QPushButton#cancel { background: $control; }
 #sessionBar QPushButton#cancel:hover { background: $hover; }
 #sessionBar QPushButton#confirm { background: #0066d6; color: white; }
 #sessionBar QPushButton#confirm:hover { background: #0053b0; }
+#sessionBar QPushButton#confirm:pressed { background: #004698; }
 #sessionBar QToolTip { background: $panel; color: $ink; border: 1px solid $border; }
 """)
 
 
 class SessionToolbar(QFrame):
     leave = Signal(bool)
+    androidKey = Signal(int)
 
     def __init__(self, owner, endpoint, mode=""):
         flags = (Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint |
@@ -90,7 +93,7 @@ class SessionToolbar(QFrame):
         self.overlay = None
         self.showing_info = False
         self.slide = QPropertyAnimation(self, b"pos", self)
-        self.slide.setDuration(160)
+        self.slide.setDuration(190)
         self.slide.setEasingCurve(QEasingCurve.OutCubic)
 
         self.strip = QWidget(self)
@@ -104,7 +107,8 @@ class SessionToolbar(QFrame):
         row.addWidget(logo)
         row.addSpacing(3)
         stream = mode == "Moonlight"
-        title = "串流协议" if stream else "性能模式"
+        android = mode == "Scrcpy"
+        title = "投屏" if android else "串流协议" if stream else "性能模式"
         self.raw_details = f"{title}  {mode}\n{endpoint}" if mode else endpoint
         status = QVBoxLayout()
         status.setSpacing(0)
@@ -113,7 +117,7 @@ class SessionToolbar(QFrame):
         dot = label("", "onlineDot")
         dot.setFixedSize(8, 8)
         heading.addWidget(dot)
-        heading.addWidget(label("Moonlight" if stream else "FreeRDP", "protocol"))
+        heading.addWidget(label("Android" if android else "Moonlight" if stream else "FreeRDP", "protocol"))
         heading.addStretch()
         status.addLayout(heading)
         self.summary = label("等待统计" if stream and self.monitor_allowed else mode or "远程桌面", "summary")
@@ -133,6 +137,13 @@ class SessionToolbar(QFrame):
             item.setAccessibleName(title)
             item.clicked.connect(callback)
             return item
+
+        if android and owner is not None and owner.phone.options["control"]:
+            for caption, glyph, key in (("返回", "back", 4), ("手机主页", "home", 3),
+                                        ("最近任务", "recent", 187), ("手机休眠", "sleep", 223),
+                                        ("唤醒手机", "wake", 224), ("降低手机音量", "minus", 25),
+                                        ("提高手机音量", "plus", 24)):
+                row.addWidget(control(caption, glyph, lambda _, k=key: self.androidKey.emit(k)))
 
         group = QFrame()
         group.setObjectName("soundGroup")
@@ -155,8 +166,8 @@ class SessionToolbar(QFrame):
         self.sound_group = group
         self.audio_allowed = True
         row.addWidget(group)
-        if hasattr(owner, "open_quick"):
-            row.addWidget(control("快捷设置", "settings", owner.open_quick))
+        if hasattr(owner, "open_device"):
+            row.addWidget(control("设备设置", "settings", owner.open_device))
             self.set_audio_allowed(permissions(owner.data)["audio"])
         row.addSpacing(5)
         self.info = control("连接信息", "info", self._toggle_info)
@@ -175,7 +186,8 @@ class SessionToolbar(QFrame):
         self.panel = QWidget(self)
         panel = QVBoxLayout(self.panel)
         panel.setContentsMargins(20, 14, 20, 14)
-        self.detail = label("")
+        self.detail = label("", "connectionDetail")
+        self.detail.setTextFormat(Qt.PlainText)
         self.detail.setWordWrap(True)
         panel.addWidget(self.detail)
         actions = QHBoxLayout()
@@ -240,7 +252,7 @@ class SessionToolbar(QFrame):
 
         def wrap_name(match):
             word = match.group()
-            if metrics.horizontalAdvance(word) <= self.detail.width():
+            if metrics.horizontalAdvance(word) <= self.detail.contentsRect().width():
                 return word
             return "\u200b".join(word)
 
@@ -274,7 +286,7 @@ class SessionToolbar(QFrame):
                 rect = QRectF(surface.geometry()).adjusted(.5, .5, -.5, -.5)
                 fill = QLinearGradient(rect.topLeft(), rect.bottomLeft())
                 fill.setColorAt(0, QColor(self.theme["panel"]))
-                fill.setColorAt(1, QColor(self.theme["base"]))
+                fill.setColorAt(1, QColor(self.theme["sidebar"]))
                 p.setBrush(fill)
                 p.setPen(QColor(self.theme["border"]))
                 p.drawRoundedRect(rect, radius, radius)
@@ -287,6 +299,7 @@ class SessionToolbar(QFrame):
         if not enabled and self.stats:
             self.stats = ""
             self.summary.setText("Moonlight")
+            self.summary.setToolTip("")
             if self.overlay:
                 self.overlay.hide()
             if self.showing_info:
@@ -301,7 +314,11 @@ class SessionToolbar(QFrame):
         if micros is not None:
             duration = "—" if micros < 0 else f"{micros / 1000:.2f} ms"
             self.stats += f"\n解码 {duration}    视频 {kbps / 1000:.2f} Mbps    替换 {replaced} 帧"
-        self.summary.setText(f"{fps} FPS  ·  {delay}")
+        summary = f"{fps} FPS  ·  {delay}"
+        width = self.summary.contentsRect().width()
+        visible_text = self.summary.fontMetrics().elidedText(summary, Qt.ElideRight, width)
+        self.summary.setText(visible_text)
+        self.summary.setToolTip(summary if visible_text != summary else "")
         if self.showing_info:
             self.detail.setText(self.details + "\n" + self.stats)
             self._fit()

@@ -17,9 +17,9 @@ class Security(QWidget):
             box.setChecked(current[key])
             box.toggled.connect(self.changed)
             layout.addWidget(box, 1 + i // 2, i % 2)
-        hint = label("管理员保存配置后生效。USB 存储映射需同时允许存储和文件传输。撤回当前 RDP 会话使用的权限会断开连接。", "muted")
+        hint = label("管理员保存配置后生效。USB 存储映射需同时允许存储和文件传输。撤回会话使用的权限会断开对应连接。", "muted")
         hint.setWordWrap(True)
-        layout.addWidget(hint, 7, 0, 1, 2)
+        layout.addWidget(hint, layout.rowCount(), 0, 1, 2)
 
     def changed(self):
         self.draft["securityPolicy"] = {k: box.isChecked() for k, box in self.boxes.items()}

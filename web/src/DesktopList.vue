@@ -34,7 +34,10 @@ defineEmits(['add', 'edit', 'remove', 'move', 'set-default'])
             <h2 dir="auto">{{ profile.name }}</h2>
             <span v-if="profile.id === config.defaultId" class="badge">默认</span>
           </div>
-          <div class="endpoint">{{ profile.moonlight ? 'Moonlight · ' + profile.host : 'RDP · ' + profile.host + ':' + profile.port }}</div>
+          <div class="endpoint">
+            <span class="protocol">{{ profile.moonlight ? 'Moonlight' : 'RDP' }}</span>
+            <bdi>{{ profile.moonlight ? profile.host : profile.host + ':' + profile.port }}</bdi>
+          </div>
           <div v-if="profile.moonlight" class="account"><bdi>{{ profile.moonlight.app }}</bdi>
             {{ profile.moonlight.width }}×{{ profile.moonlight.height }} · {{ profile.moonlight.fps }} FPS
           </div>

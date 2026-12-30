@@ -54,7 +54,7 @@ def check(config: dict) -> None:
     })
     if "securityPolicy" in config:
         policy = config["securityPolicy"]
-        require(isinstance(policy, dict) and policy.keys() == SECURITY.keys()
+        require(isinstance(policy, dict) and policy.keys() in (SECURITY.keys(), SECURITY.keys() - {'scrcpy'})
                 and all(type(value) is bool for value in policy.values()), "安全策略格式无效")
     if "devicePolicy" in config:
         policy = config["devicePolicy"]

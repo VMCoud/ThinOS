@@ -22,11 +22,11 @@ import './fleet.css'
 
 const { light, themeLabel } = useTheme()
 const pages = {
-  仪表盘: [LayoutDashboard, Dashboard], 终端管理: [Monitor, Devices], 实时监控: [ChartLine, Monitoring],
-  告警中心: [Bell, Alerts], 自动化计划: [CalendarClock, Schedules], 配置模板: [Layers, Templates],
-  安全策略: [ShieldCheck, Policies], 任务队列: [ListChecks, Tasks], 系统升级: [Package, Updates],
-  远程诊断: [Activity, Diagnostics], 用户与权限: [UsersRound, Users], 备份与恢复: [Database, Backup],
-  操作日志: [ScrollText, AuditLog], 系统设置: [Settings, FleetSettings],
+  仪表盘: [LayoutDashboard, Dashboard, '#246ad8'], 终端管理: [Monitor, Devices, '#1673ec'], 实时监控: [ChartLine, Monitoring, '#008580'],
+  告警中心: [Bell, Alerts, '#d6354e'], 自动化计划: [CalendarClock, Schedules, '#d7730a'], 配置模板: [Layers, Templates, '#8653ce'],
+  安全策略: [ShieldCheck, Policies, '#285ec5'], 任务队列: [ListChecks, Tasks, '#259451'], 系统升级: [Package, Updates, '#a26035'],
+  远程诊断: [Activity, Diagnostics, '#0395af'], 用户与权限: [UsersRound, Users, '#8353ce'], 备份与恢复: [Database, Backup, '#12836e'],
+  操作日志: [ScrollText, AuditLog, '#647585'], 系统设置: [Settings, FleetSettings, '#636978'],
 }
 const page = ref('仪表盘')
 const data = shallowRef(null)
@@ -135,9 +135,11 @@ onUnmounted(logout)
   <div v-else class="fleet">
     <aside>
       <div class="brand"><img src="/favicon.svg" alt="">ThinOS</div>
-      <nav>
-        <button v-for="([icon], name) in navigation" :key="name" :class="{ active: page === name }" :aria-current="page === name ? 'page' : undefined" @click="go(name)">
-          <component :is="icon" :size="18" />{{ name }}
+      <nav aria-label="管理分类">
+        <button v-for="([icon, , tint], name) in navigation" :key="name" :class="{ active: page === name }" :aria-current="page === name ? 'page' : undefined" @click="go(name)">
+          <span class="category-icon" :style="{ '--tint': tint }" aria-hidden="true">
+            <component :is="icon" :size="16" />
+          </span>{{ name }}
         </button>
       </nav>
       <small>{{ data.me.Name }} · {{ roles[role] }}</small>

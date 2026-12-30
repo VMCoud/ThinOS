@@ -7,9 +7,9 @@ from string import Template
 from PySide6.QtCore import QDateTime, QLocale, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath,
-    QPalette, QPen, QPixmap, QPolygonF,
+    QPalette, QPen, QPixmap, QPolygonF, QRegion,
 )
-from PySide6.QtWidgets import QLabel, QProxyStyle, QPushButton, QStyle, QWidget
+from PySide6.QtWidgets import QDialog, QLabel, QProxyStyle, QPushButton, QStyle, QWidget
 
 ALIGN = Qt.AlignmentFlag
 CENTER = ALIGN.AlignCenter
@@ -17,18 +17,20 @@ LEFT = ALIGN.AlignLeft | ALIGN.AlignVCenter
 NONE = Qt.PenStyle.NoPen
 
 LIGHT = dict(
-    base="#f5f5f7", panel="#ffffff", ink="#1d1d1f", muted="#53545c", rule="#d8d8df",
+    glass="rgba(251, 252, 255, 205)", rim="rgba(255, 255, 255, 190)",
+    sidebar="#e8eaf0", base="#f5f5f7", panel="#ffffff", ink="#1d1d1f", muted="#53545c", rule="#d8d8df",
     control="#ffffff", field="#f8f8fa", border="#c8c8ce", hover="#e8f2ff", pressed="#d5e7ff",
     accent="#0066cc", focus="#007aff", track="#c5c5cc", disabled="#81818a",
     danger="#bb2520", warning="#9b4200", danger_bg="#ffefee", danger_hover="#ffdad7",
-    success="#08784b", teal="#008580",
+    danger_pressed="#ffc5c2", selected="#0066d6", success="#08784b", teal="#008580",
 )
 DARK = dict(
-    base="#1c1c1e", panel="#2c2c2e", ink="#f5f5f7", muted="#c2c2cb", rule="#454549",
+    glass="rgba(34, 35, 42, 220)", rim="rgba(255, 255, 255, 42)",
+    sidebar="#27282e", base="#1c1c1e", panel="#2c2c2e", ink="#f5f5f7", muted="#c2c2cb", rule="#454549",
     control="#3a3a3c", field="#222224", border="#59595e", hover="#394c67", pressed="#285080",
     accent="#72b7ff", focus="#55aaff", track="#626267", disabled="#909097",
     danger="#ff938d", warning="#ffba74", danger_bg="#502f31", danger_hover="#703638",
-    success="#63db96", teal="#53d8ce",
+    danger_pressed="#883f44", selected="#1264bf", success="#63db96", teal="#53d8ce",
 )
 
 
@@ -39,7 +41,48 @@ def colors(light):
 CONTROLS = Template("""
 QWidget { color: $ink; font-size: 15px; }
 QDialog, QMessageBox { background: $base; }
-QFrame#panel, QListWidget { background: $panel; border: 1px solid $rule; border-radius: 17px; }
+QFrame#menuBar { background: $glass; border-bottom: 1px solid $rim; }
+QFrame#menuBar QPushButton {
+    background: transparent; border: 1px solid transparent; padding: 0 10px;
+}
+QFrame#menuBar QPushButton:hover { background: $hover; }
+QFrame#menuBar QPushButton:pressed { background: $pressed; }
+QFrame#menuBar QPushButton:focus { border-color: $focus; }
+QFrame#libraryRail { background: $sidebar; border: 1px solid $rule; border-radius: 15px; }
+QListWidget#connections { background: transparent; padding: 2px; border: 1px solid transparent; }
+QListWidget#connections:focus { border-color: $focus; border-radius: 10px; }
+QListWidget#connections::item { min-height: 38px; padding: 0 6px; border-radius: 7px; }
+QFrame#homeShelf { background: $glass; border: 1px solid $rim; border-radius: 18px; }
+QFrame#homeShelf QLabel, QFrame#menuBar QLabel { font-size: 13px; }
+QFrame#homeShelf QPushButton { border-radius: 15px; min-height: 30px; }
+QPushButton#phoneEntry { background: $glass; color: $accent; border-color: $rim; border-radius: 16px; font-weight: 600; }
+QPushButton#phoneEntry:hover { background: $hover; border-color: $focus; }
+QPushButton#phoneEntry:pressed { background: $pressed; }
+QPushButton#phoneEntry:disabled { color: $disabled; }
+QDialog#phoneDialog { background: $base; border: 1px solid $border; border-radius: 15px; }
+QFrame#phoneTitle { background: $glass; border-bottom: 1px solid $rule; }
+QLabel#phoneHeading { font-size: 16px; font-weight: 600; }
+QLabel#phoneBadge { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #42b5ff,stop:1 #0461e5); border-radius: 13px; }
+QDialog#phoneDialog QFrame#deviceGroup QCheckBox { padding: 3px 0; }
+QDialog#phoneDialog QPushButton#primary { min-width: 70px; }
+QDialog#phoneDialog QComboBox#phoneSelector { font-size: 16px; font-weight: 600; }
+QDialog#phoneDialog QLabel#online { color: $success; font-size: 13px; }
+QFrame#adbModes { background: $sidebar; border: 1px solid $rule; border-radius: 10px; }
+QFrame#adbModes QPushButton { background: transparent; border: 1px solid transparent; min-height: 28px; border-radius: 7px; font-weight: 600; }
+QFrame#adbModes QPushButton:hover { background: $hover; }
+QFrame#adbModes QPushButton:checked { background: $panel; color: $accent; border-color: $rule; }
+QFrame#adbModes QPushButton:pressed { background: $pressed; }
+QFrame#adbModes QPushButton:focus, QPushButton#phoneEntry:focus { border-color: $focus; }
+QPushButton#pager { background: $glass; border: 1px solid $rim; border-radius: 16px; padding: 0; }
+QPushButton#pager:hover { background: $panel; }
+QPushButton#pager:pressed { background: $pressed; }
+QPushButton#pager:focus { border-color: $focus; }
+QMenu { background: $panel; border: 1px solid $rule; padding: 5px; }
+QMenu::item { padding: 5px 22px; border-radius: 5px; }
+QMenu::item:selected { background: $selected; color: white; }
+QMenu::item:disabled { color: $disabled; }
+QMenu::separator { height: 1px; background: $rule; margin: 4px 8px; }
+QFrame#panel, QListWidget { background: $panel; border: 1px solid $rule; border-radius: 14px; }
 QScrollArea#settingsScroll, QWidget#settingsPage { background: transparent; }
 QSlider::groove:horizontal { height: 5px; background: $track; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: $focus; border-radius: 2px; }
@@ -51,12 +94,15 @@ QProgressBar { background: $track; border: none; border-radius: 3px; text-align:
 QProgressBar::chunk { background: $teal; border-radius: 3px; }
 QLabel#muted { color: $muted; font-size: 14px; }
 QLabel#error { color: $warning; font-size: 14px; }
-QLabel#title { font-size: 24px; font-weight: 600; }
-QLabel#section { font-size: 18px; font-weight: 600; }
+QLabel#libraryTitle, QLabel#pageCount { color: $ink; font-weight: 600; }
+QLabel#pageCount { background: $glass; border-radius: 10px; padding: 2px 9px; }
+QLabel#libraryTitle { font-size: 22px; }
+QLabel#title { font-size: 22px; font-weight: 600; }
+QLabel#section { font-size: 17px; font-weight: 600; }
 QLabel#online { color: $success; font-size: 14px; }
 QPushButton, QComboBox, QLineEdit, QSpinBox {
-    background: $control; border: 1px solid $border; border-radius: 10px;
-    padding: 0px 13px; min-height: 40px;
+    background: $control; border: 1px solid $border; border-radius: 8px;
+    padding: 0 11px; min-height: 32px; font-size: 14px;
 }
 QPushButton:hover, QComboBox:hover { background: $hover; border-color: $focus; }
 QPushButton:pressed { background: $pressed; }
@@ -68,21 +114,25 @@ QPushButton#primary:hover { background: #0064ce; }
 QPushButton#primary:pressed { background: #0055b3; }
 QPushButton#danger { color: $danger; background: $danger_bg; border-color: $rule; }
 QPushButton#danger:hover { background: $danger_hover; }
-QPushButton:focus, QComboBox:focus, QLineEdit:focus, QSpinBox:focus,
-QPushButton#danger:focus, QListWidget:focus { border: 2px solid $focus; }
-QPushButton#primary:focus { border: 2px solid #89c9ff; }
+QPushButton#danger:pressed { background: $danger_pressed; }
+/* Focus changes paint only. A thicker border changes Qt's size hint. */
+QPushButton:focus, QPushButton#danger:focus, QListWidget:focus { border-color: $focus; }
+QPushButton#primary:focus { border-color: #89c9ff; }
 QLineEdit, QSpinBox, QComboBox {
-    background: $field; selection-background-color: #0066d6; selection-color: white;
+    background: $field; selection-background-color: $selected; selection-color: white;
 }
+QLineEdit:hover, QSpinBox:hover { border-color: $muted; }
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus { background: $control; border-color: $focus; }
 QPushButton:disabled, QPushButton#primary:disabled, QPushButton#danger:disabled,
 QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled {
     color: $disabled; background: $base; border-color: $rule;
 }
 QListWidget { padding: 6px; outline: 0; }
-QListWidget::item { min-height: 46px; padding: 0 10px; border-radius: 9px; }
+QListWidget::item { min-height: 36px; padding: 0 10px; border-radius: 9px; }
 QListWidget::item:hover { background: $hover; }
-QListWidget::item:selected { background: #0066d6; color: white; }
-QComboBox QAbstractItemView { background: $panel; selection-background-color: #0066d6; selection-color: white; }
+QListWidget::item:selected { background: $selected; color: white; }
+QComboBox QAbstractItemView { outline: 0; padding: 4px; border: 1px solid $rule; background: $panel; selection-background-color: $selected; selection-color: white; }
+QComboBox QAbstractItemView::item { min-height: 28px; padding: 0 6px; border-radius: 5px; }
 QCheckBox { spacing: 9px; padding: 5px 2px; }
 QCheckBox:focus { color: $accent; text-decoration: underline; }
 QCheckBox:disabled { color: $disabled; }
@@ -104,10 +154,83 @@ QSpinBox::up-arrow {
 QScrollBar:vertical { background: transparent; width: 9px; }
 QScrollBar::handle:vertical { background: $track; border-radius: 4px; min-height: 28px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QToolTip { background: $panel; border: 1px solid $border; color: $ink; padding: 4px; }
+QDialog#deviceSettings { background: $base; border: 1px solid $border; border-radius: 15px; }
+QFrame#deviceSidebar { background: $sidebar; border-right: 1px solid $rule; }
+QFrame#deviceHeader { background: $glass; border-bottom: 1px solid $rule; }
+QLabel#networkStatus { background: $field; color: $muted; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+QLabel#btStatus { color: $muted; font-size: 13px; }
+QLabel#btStatus[connected="true"] { color: $success; }
+QLabel#sidebarTitle { font-size: 17px; font-weight: 600; padding-left: 10px; }
+QLabel#deviceTitle { font-size: 21px; font-weight: 600; }
+QListWidget#deviceNav {
+    background: transparent; border: none; padding: 0; font-size: 14px;
+}
+QListWidget#deviceNav::item {
+    min-height: 33px; padding: 0 8px; border-radius: 8px;
+}
+QListWidget#deviceNav::item:hover { background: $hover; }
+QListWidget#deviceNav::item:selected { background: $pressed; color: $ink; }
+QListWidget#deviceNav::item:selected:focus { background: $selected; color: white; }
+QFrame#deviceGroup { background: $panel; border: 1px solid $rule; border-radius: 13px; }
+QFrame#deviceGroup QLabel#section { font-size: 16px; font-weight: 600; }
+QFrame#deviceGroup QLabel#muted { font-size: 13px; }
+QFrame#deviceGroup QListWidget { padding: 2px; border-radius: 8px; background: $field; }
+QFrame#deviceGroup QListWidget:focus { border-color: $focus; }
+QFrame#deviceGroup QListWidget::item { min-height: 32px; padding: 0 8px; border-radius: 6px; }
+QComboBox, QSpinBox { padding-right: 26px; }
+QDialog#deviceSettings QPushButton#primary { min-width: 66px; }
+QFrame#deviceGroup QSlider:horizontal { min-height: 22px; }
+QScrollBar:horizontal { background: transparent; height: 8px; }
+QScrollBar::handle:horizontal { background: $track; border-radius: 4px; min-width: 24px; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+QFrame#deviceGroup QCheckBox { padding: 6px 2px; font-size: 14px; spacing: 10px; }
+QFrame#deviceFooter { background: $glass; border-top: 1px solid $rule; }
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: $disabled; }
+QToolTip { background: $panel; border: 1px solid $border; color: $ink; font-size: 13px; padding: 5px 8px; }
 """)
 STYLE = CONTROLS.substitute(LIGHT)
 DARK_STYLE = CONTROLS.substitute(DARK)
+
+
+class Sheet(QDialog):
+    """Clip native dialog windows even on displays without compositing."""
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        outline = QPainterPath()
+        outline.addRoundedRect(QRectF(self.rect()), 15, 15)
+        self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
+
+
+class WindowDot(QPushButton):
+    """Small title bar control with a larger click target."""
+
+    def __init__(self, title, color, symbol, action):
+        super().__init__()
+        self.setAccessibleName(title)
+        self.setToolTip(title)
+        self.setStyleSheet("min-height: 0; padding: 0; border: none;")
+        self.setFixedSize(21, 26)
+        self.setAutoDefault(False)
+        self.setCursor(Qt.PointingHandCursor)
+        self.tint = QColor(color)
+        self.symbol = symbol
+        self.clicked.connect(action)
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(QPen(self.tint.darker(115), 0.8))
+            painter.setBrush(self.tint.darker(120) if self.isDown() else self.tint)
+            painter.drawEllipse(QPointF(10.5, 13), 6.3, 6.3)
+            if self.underMouse() or self.hasFocus():
+                painter.setPen(stroke("#492b24", 1.3))
+                painter.translate(10.5, 13)
+                if self.symbol == "close":
+                    painter.rotate(45)
+                painter.drawLine(-3, 0, 3, 0)
+                if self.symbol != "minimize":
+                    painter.drawLine(0, -3, 0, 3)
 
 
 class DesktopStyle(QProxyStyle):
@@ -127,6 +250,8 @@ class DesktopStyle(QProxyStyle):
         painter.setPen(NONE)
         painter.setBrush(QColor(track))
         painter.drawRoundedRect(bounds, radius, radius)
+        painter.setBrush(QColor(0, 0, 0, 38))
+        painter.drawEllipse(QPointF(center, bounds.center().y() + .8), radius - 1.6, radius - 1.6)
         painter.setBrush(Qt.white)
         painter.drawEllipse(QPointF(center, bounds.center().y()), radius - 2, radius - 2)
         painter.restore()
@@ -147,7 +272,9 @@ def set_theme(app, light):
     palette.setColor(QPalette.Window, QColor(theme["base"]))
     palette.setColor(QPalette.Button, QColor(theme["control"]))
     palette.setColor(QPalette.Base, QColor(theme["field"]))
-    palette.setColor(QPalette.Highlight, QColor("#0066d6"))
+    palette.setColor(QPalette.Highlight, QColor(theme["selected"]))
+    palette.setColor(QPalette.ToolTipBase, QColor(theme["panel"]))
+    palette.setColor(QPalette.ToolTipText, QColor(theme["ink"]))
     palette.setColor(QPalette.HighlightedText, QColor("white"))
     palette.setColor(QPalette.PlaceholderText, QColor(theme["muted"]))
     app.setPalette(palette)
@@ -196,7 +323,13 @@ def icon(kind, color="#3285dc"):
         p.scale(2, 2)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(stroke(color, 1.8))
-        if kind == "moon":
+        if kind == "copy":
+            p.drawRoundedRect(QRectF(8, 8, 13, 13), 3, 3)
+            p.drawPolyline(poly([(5, 16), (3, 16), (3, 3), (16, 3), (16, 5)]))
+        elif kind == "refresh":
+            p.drawArc(QRectF(4, 4, 16, 16), 28 * 16, 300 * 16)
+            p.drawPolyline(poly([(19, 3), (19, 9), (13, 9)]))
+        elif kind == "moon":
             path = QPainterPath(QPointF(21, 14))
             path.cubicTo(13, 17, 7, 10, 10, 3)
             path.cubicTo(-2, 6, 2, 23, 14, 21)
@@ -220,11 +353,106 @@ def icon(kind, color="#3285dc"):
         elif kind in ("prev", "next"):
             x = 15 if kind == "prev" else 9
             p.drawPolyline(poly([(x, 5), (24-x, 12), (x, 19)]))
+        elif kind == "phone":
+            p.drawRoundedRect(QRectF(6, 2, 12, 20), 3, 3)
+            p.drawLine(10, 18, 14, 18)
         elif kind == "desktop":
             p.drawRoundedRect(QRectF(2, 4, 20, 14), 2, 2)
             p.drawLine(12, 18, 12, 21)
             p.drawLine(7, 21, 17, 21)
     return QIcon(pic)
+
+
+DEVICE_TINTS = {
+    "本机概览": "#697787", "网络": "#087df2", "声音": "#ed4261", "显示": "#326bea",
+    "蓝牙": "#1479f3", "鼠标和键盘": "#687484", "电源": "#20a958", "外部设备": "#8061da",
+    "USB 管理": "#e78013", "打印机": "#647689", "摄像头": "#17a969", "硬件信息": "#667588",
+    "性能监控": "#0b999d", "安全策略": "#3574df", "用户权限": "#9460d6", "集中管理": "#177bbd",
+}
+
+
+def device_icon(title):
+    pic = QPixmap(48, 48)
+    pic.fill(Qt.transparent)
+    with QPainter(pic) as p:
+        p.scale(2, 2)
+        p.setRenderHint(QPainter.Antialiasing)
+        tint = QColor(DEVICE_TINTS[title])
+        gradient = QLinearGradient(0, 1, 0, 23)
+        gradient.setColorAt(0, tint.lighter(120))
+        gradient.setColorAt(1, tint.darker(108))
+        p.setPen(NONE)
+        p.setBrush(gradient)
+        p.drawRoundedRect(QRectF(0, 0, 24, 24), 5.5, 5.5)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(stroke("#ffffff", 1.65))
+        if title == "本机概览":
+            p.drawEllipse(QPointF(12, 12), 7.4, 7.4)
+            p.drawPoint(QPointF(12, 8))
+            p.drawLine(12, 11, 12, 16)
+        elif title == "网络":
+            for radius in (5, 8.5, 12):
+                p.drawArc(QRectF(12-radius, 18-radius, 2*radius, 2*radius), 48*16, 84*16)
+            p.drawEllipse(QPointF(12, 18), .6, .6)
+        elif title == "声音":
+            p.drawPolygon(poly([(4, 10), (7, 10), (11, 6), (11, 18), (7, 14), (4, 14)]))
+            for radius in (5, 8):
+                p.drawArc(QRectF(11-radius, 12-radius, 2*radius, 2*radius), -40*16, 80*16)
+        elif title == "显示":
+            p.drawRoundedRect(QRectF(4, 6, 16, 11), 1.5, 1.5)
+            p.drawLine(9, 19, 15, 19)
+        elif title == "蓝牙":
+            p.drawPolyline(poly([(7, 7), (17, 16), (12, 20), (12, 4), (17, 8), (7, 17)]))
+        elif title == "鼠标和键盘":
+            p.drawRoundedRect(QRectF(3, 6, 18, 12), 2, 2)
+            for x in (6, 10, 14, 18):
+                for y in (9, 12):
+                    p.drawPoint(x, y)
+            p.drawLine(9, 15, 15, 15)
+        elif title == "电源":
+            p.drawArc(QRectF(5, 5, 14, 14), 130*16, 280*16)
+            p.drawLine(12, 4, 12, 11)
+        elif title == "外部设备":
+            p.drawRoundedRect(QRectF(6, 9, 12, 8), 3, 3)
+            p.drawLine(9, 5, 9, 9)
+            p.drawLine(15, 5, 15, 9)
+            p.drawLine(12, 17, 12, 20)
+        elif title == "USB 管理":
+            p.drawRoundedRect(QRectF(4, 6, 16, 12), 2, 2)
+            p.drawLine(4, 13, 20, 13)
+            p.drawPoint(16, 16)
+        elif title == "打印机":
+            p.drawPolyline(poly([(7, 9), (7, 5), (17, 5), (17, 9)]))
+            p.drawPolyline(poly([(7, 15), (4, 15), (4, 9), (20, 9), (20, 15), (17, 15)]))
+            p.drawRect(7, 13, 10, 6)
+        elif title == "摄像头":
+            p.drawRoundedRect(QRectF(4, 7, 11, 10), 2, 2)
+            p.drawPolygon(poly([(15, 11), (20, 8), (20, 16), (15, 13)]))
+        elif title == "硬件信息":
+            p.drawRoundedRect(QRectF(6, 6, 12, 12), 2, 2)
+            p.drawRect(10, 10, 4, 4)
+            p.translate(12, 12)
+            for _ in range(4):
+                for x in (-3, 0, 3):
+                    p.drawLine(x, 6, x, 8)
+                p.rotate(90)
+        elif title == "性能监控":
+            p.drawPolyline(poly([(3, 13), (7, 13), (10, 5), (14, 19), (17, 11), (21, 11)]))
+        elif title == "安全策略":
+            p.drawPolygon(poly([(12, 4), (19, 7), (18, 15), (12, 20), (6, 15), (5, 7)]))
+            p.drawPolyline(poly([(9, 12), (11, 14), (15, 10)]))
+        elif title == "用户权限":
+            p.drawEllipse(QPointF(12, 8.5), 3.5, 3.5)
+            p.drawArc(QRectF(5, 14, 14, 10), 0, 180*16)
+        elif title == "集中管理":
+            p.drawRect(9, 4, 6, 5)
+            p.drawLine(12, 9, 12, 12)
+            p.drawPolyline(poly([(6, 15), (6, 12), (18, 12), (18, 15)]))
+            for x in (4, 16):
+                p.drawRect(x, 15, 4, 4)
+    result = QIcon(pic)
+    result.addPixmap(pic, QIcon.Selected)
+    return result
 
 
 def draw_brand_mark(p):
@@ -274,6 +502,17 @@ def session_icon(kind, light=True):
             p.drawEllipse(QPointF(12, 12), 9, 9)
             p.drawLine(12, 11, 12, 16)
             p.drawPoint(QPointF(12, 7.7))
+        elif kind == "back":
+            p.drawPolyline(poly([(16, 4), (8, 12), (16, 20)]))
+        elif kind == "recent":
+            p.drawRoundedRect(QRectF(4, 4, 16, 16), 3, 3)
+        elif kind == "sleep":
+            p.drawRoundedRect(QRectF(6, 2, 12, 20), 3, 3)
+            p.drawLine(3, 21, 21, 3)
+        elif kind == "wake":
+            p.drawEllipse(QPointF(12, 12), 5, 5)
+            for x, y in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+                p.drawLine(12 + x * 8, 12 + y * 8, 12 + x * 10, 12 + y * 10)
         elif kind == "home":
             p.drawPolygon(poly([(3, 10), (12, 3), (21, 10), (21, 20), (14.5, 20),
                                 (14.5, 14), (9.5, 14), (9.5, 20), (3, 20)]))
@@ -286,12 +525,14 @@ def session_icon(kind, light=True):
 class Brand(QWidget):
     def __init__(self):
         super().__init__()
-        self.setFixedSize(162, 48)
+        self.setFixedSize(119, 40)
         self.setAccessibleName("ThinOS")
 
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.translate(0, 3)
+            p.scale(.72, .72)
             draw_brand_mark(p)
             p.setFont(font(28, QFont.Weight.DemiBold))
             p.setPen(self.palette().windowText().color())
@@ -309,29 +550,32 @@ def background(size, dpr, home, light=True):
         if not home:
             p.setOpacity(.23)
         sky = QLinearGradient(0, 0, 1280, 900)
-        stops = ("#c6e6ff", "#f1efff", "#ffe4d4") if light else ("#162a47", "#282340", "#442934")
+        stops = ("#94dcff", "#e3e4ff", "#ffd6bd") if light else ("#133c6a", "#261e53", "#521e45")
         for t, color in zip((0, .52, 1), stops):
             sky.setColorAt(t, QColor(color))
         p.fillRect(QRectF(0, 0, 1440, 900), sky)
         # Each ridge sweeps from the left edge to the right.
         ridges = [
-            ((690, 560, 870, 920, 170, 1440, 108), "#f7daff", "#ff967c", "#51377a", "#ac4151"),
-            ((146, 355, 755, 930, 290, 1440, 379), "#70bdff", "#d6a1ff", "#095fba", "#67378a"),
-            ((391, 422, 322, 737, 1050, 1440, 464), "#a1edff", "#6588ff", "#13818e", "#243b99"),
-            ((796, 660, 468, 908, 902, 1440, 645), "#709aff", "#a0e2ff", "#293796", "#116392"),
+            ((610, 510, 980, 830, 145, 1440, 48), "#ffc7e4", "#ff7954", "#642057", "#c54439"),
+            ((750, 670, 870, 960, 200, 1440, 150), "#743ab6", "#f04b87", "#352073", "#9c2154"),
+            ((80, 405, 758, 970, 135, 1440, 370), "#68ddff", "#7454eb", "#047aaa", "#4228a2"),
+            ((274, 440, 752, 834, 210, 1440, 624), "#007ff3", "#725cff", "#0746a3", "#492bb1"),
+            ((478, 570, 870, 968, 262, 1440, 762), "#1639ba", "#20c4ff", "#141d60", "#095699"),
+            ((824, 390, 458, 898, 1120, 1440, 656), "#40cbff", "#294ce6", "#0872aa", "#1e2199"),
         ]
         for curve, left, right, night_left, night_right in ridges:
             path = QPainterPath(QPointF(0, curve[0]))
             path.cubicTo(*curve[1:])
             path.lineTo(1440, 900)
             path.lineTo(0, 900)
-            gradient = QLinearGradient(0, 400, 1440, 700)
-            gradient.setColorAt(0, QColor(left if light else night_left))
+            gradient = QLinearGradient(180, 210, 1220, 840)
+            start = QColor(left if light else night_left)
+            gradient.setColorAt(0, start.lighter(125))
+            gradient.setColorAt(.42, start)
             gradient.setColorAt(1, QColor(right if light else night_right))
             p.fillPath(path, gradient)
-        # Soften the wallpaper behind labels outside the cards.
         veil = QColor(colors(light)["base"])
-        veil.setAlpha(96 if light else 108)
+        veil.setAlpha(76 if light else 60)
         p.fillRect(QRectF(0, 0, 1440, 900), veil)
     return pic
 
@@ -359,12 +603,12 @@ class Clock(QWidget):
         with QPainter(self) as p:
             h, w = self.height(), self.width()
             scale = min(1.42, max(.84, h/240))
-            p.setFont(font(98*scale, QFont.Weight.Light))
+            p.setFont(font(92*scale, QFont.Weight.Medium))
             p.setPen(self.palette().windowText().color())
-            p.drawText(QRectF(0, h*.46 - 66*scale, w, 110*scale), CENTER, self.value)
-            p.setFont(font(17*scale))
+            p.drawText(QRectF(0, h*.5 - 41*scale, w, 110*scale), CENTER, self.value)
+            p.setFont(font(18*scale, QFont.Weight.Medium))
             p.setPen(QColor(colors(self.window().property("light"))["ink"]))
-            p.drawText(QRectF(0, h*.46 + 39*scale, w, 32*scale), CENTER, self.date)
+            p.drawText(QRectF(0, h*.5 - 69*scale, w, 32*scale), CENTER, self.date)
 
 
 def monitor(p, x, y, width):
@@ -461,16 +705,21 @@ class Card(QPushButton):
             bg = QLinearGradient(0, 0, w, h)
             theme = colors(self.window().property("light"))
             ink, soft = theme["ink"], theme["muted"]
-            border = theme["focus"] if active else theme["rule"]
-            bg.setColorAt(0, QColor(theme["panel"]))
-            bottom = QColor(theme["hover" if active else "base"])
-            bottom.setAlpha(230)
+            frame = QRectF(3, 3, w - 6, h - 9)
+            p.setPen(NONE)
+            for spread in (3, 2, 1):
+                p.setBrush(QColor(14, 24, 70, 10))
+                p.drawRoundedRect(frame.adjusted(-spread, 0, spread, spread + 2), 20, 20)
+            top = QColor(theme["panel"])
+            top.setAlpha(249 if active else 222)
+            bg.setColorAt(0, top)
+            bottom = QColor(theme["pressed" if self.isDown() else "base"])
+            bottom.setAlpha(218 if active else 183)
             bg.setColorAt(1, bottom)
             p.setBrush(bg)
-            p.setPen(stroke(border, 2 if active else 1))
-            p.drawRoundedRect(QRectF(2, 2, w-4, h-4), 17, 17)
-            if self.isDown():
-                p.translate(0, 2)
+            rim = QColor(255, 255, 255, 185 if self.window().property("light") else 54)
+            p.setPen(stroke(theme["focus"] if active else rim, 2 if active else 1))
+            p.drawRoundedRect(frame, 18, 18)
             unit = min(1.35, h/175, w/317)
             pad = round(24*unit)
             wide = w >= 540 and h >= 184
@@ -494,7 +743,7 @@ class Card(QPushButton):
                 badge = QRectF(w-pad-56, pad, 56, 25)
                 p.setPen(NONE)
                 p.setBrush(QColor(theme["hover"]))
-                p.drawRoundedRect(badge, 7, 7)
+                p.drawRoundedRect(badge, 12, 12)
                 p.setPen(QColor(theme["accent"]))
                 p.setFont(font(13, QFont.Weight.DemiBold))
                 p.drawText(badge, CENTER, "默认")
