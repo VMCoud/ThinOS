@@ -71,6 +71,8 @@ class PhoneSettings(QWidget):
                 footer.addWidget(self.project)
             hub.changed.connect(self.populate)
             hub.message.connect(self.show_message)
+            hub.services_changed.connect(self.show_services)
+            hub.connected.connect(self.connected)
             self.populate()
             if self.standalone:
                 layout = self.group(layout)
@@ -205,6 +207,17 @@ class PhoneSettings(QWidget):
         self.hint = label("", "muted")
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
+        self.nearby = QComboBox()
+        self.nearby.setObjectName("nearbyPhones")
+        self.nearby.setAccessibleName("附近的 Android 设备")
+        self.nearby.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.nearby.setMinimumContentsLength(12)
+        self.nearby.setMaxVisibleItems(6)
+        self.nearby.activated.connect(self.choose_service)
+        self.nearby.setToolTip("选择设备即可连接。首次配对请在手机上打开「使用配对码配对设备」。")
+        layout.addWidget(self.nearby)
+        self.auto_pair = ""
+        self.connect_target = ""
 
         self.pair_row = QWidget()
         pairing = QHBoxLayout(self.pair_row)
@@ -219,6 +232,7 @@ class PhoneSettings(QWidget):
         self.code.setEchoMode(QLineEdit.Password)
         self.code.setMaxLength(6)
         self.code.setFixedWidth(118)
+        self.pair_address.textEdited.connect(self.edit_pair)
         self.pair_button = button("配对", self.pair)
         self.code.returnPressed.connect(self.pair)
         pairing.addWidget(self.pair_address, 1)
@@ -230,7 +244,7 @@ class PhoneSettings(QWidget):
         saved = preferences()
         self.network_address = QLineEdit(saved["network_address"])
         self.network_address.setAccessibleName("网络 ADB 地址")
-        self.network_address.setPlaceholderText("手机 IP 或 IP:端口")
+        self.network_address.setPlaceholderText("手机 IP 或 IP:端口，默认 5555")
         self.debug_address = QLineEdit(saved["debug_address"])
         self.debug_address.setAccessibleName("无线调试连接地址")
         self.debug_address.setPlaceholderText("无线调试主页的 IP:连接端口")
@@ -251,6 +265,93 @@ class PhoneSettings(QWidget):
         self.switch_mode()
         group.buttonToggled.connect(self.switch_mode)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.hub:
+            self.hub.browse(not self.usb_mode.isChecked())
+
+    def hideEvent(self, event):
+        if self.hub:
+            self.code.clear()
+            self.hub.browse(False)
+        super().hideEvent(event)
+
+    def edit_pair(self):
+        self.auto_pair = ""
+        self.code.clear()
+
+    def fill_pair(self, endpoint):
+        if self.pair_address.text() != endpoint:
+            self.code.clear()
+            self.pair_address.setText(endpoint)
+        self.auto_pair = endpoint
+
+    def show_services(self):
+        network = self.network_mode.isChecked()
+        debug = self.debug_mode.isChecked()
+        items = []
+        pairing = []
+        for service in self.hub.services:
+            if (service.kind == "_adb") != network:
+                continue
+            device = service.device(self.hub.devices)
+            if service.kind == "_adb-tls-pairing":
+                pairing.append(service.endpoint)
+                state = "等待配对"
+            elif device:
+                state = "已连接" if device.state == "device" else STATES[device.state]
+            else:
+                state = "点击连接"
+            name = device.name if device else service.name
+            name = self.nearby.fontMetrics().elidedText(name, Qt.ElideMiddle, 185)
+            items.append((f"{state}   ·   {name}   ·   {service.endpoint}", service))
+        if self.auto_pair and self.auto_pair not in pairing:
+            self.fill_pair("")
+        if debug and len(pairing) == 1 and not self.pair_address.text() and not self.pair_address.hasFocus():
+            self.fill_pair(pairing[0])
+        if self.nearby.view().isVisible():
+            return
+        previous = self.nearby.currentData()
+        if items != [(self.nearby.itemText(i), self.nearby.itemData(i)) for i in range(self.nearby.count())]:
+            self.nearby.clear()
+            for text, service in items:
+                self.nearby.addItem(text, service)
+            index = next((i for i, (_, s) in enumerate(items) if s == previous), -1)
+            self.nearby.setCurrentIndex(index)
+        hint = self.hub.discovery_note or "正在搜索附近的设备…"
+        if debug and hint.startswith("附近暂无"):
+            hint = "附近暂无设备，请在手机上打开「无线调试」或手动输入地址"
+        if items:
+            hint = f"附近设备   ·   {len(items)} 项可选，点此连接或配对" if debug else f"发现 {len(items)} 台设备，点此连接"
+        self.nearby.setPlaceholderText(hint)
+        self.nearby.setEnabled(bool(items))
+
+    def choose_service(self, index):
+        service = self.nearby.itemData(index)
+        if not service or service not in self.hub.services:
+            self.show_message("设备列表已更新，请重新选择。")
+            self.show_services()
+            return
+        if service.kind == "_adb-tls-pairing":
+            self.fill_pair(service.endpoint)
+            self.code.setFocus()
+            return
+        network = service.kind == "_adb"
+        field = self.network_address if network else self.debug_address
+        field.setText(service.endpoint)
+        device = service.device(self.hub.devices)
+        if device and device.state == "device":
+            self.connected(service.endpoint, network)
+        else:
+            self.hub.wireless("connect", service.endpoint, network=network)
+
+    def connected(self, endpoint, network):
+        field = self.network_address if network else self.debug_address
+        if not field.hasFocus():
+            field.setText(endpoint)
+        self.connect_target = endpoint
+        self.populate()
+
     def switch_mode(self, tab=None, checked=True):
         if not checked:
             return
@@ -266,12 +367,12 @@ class PhoneSettings(QWidget):
         self.note.clear()
         if tab is not None:
             tab.setFocus()
-        if self.usb_mode.isChecked():
-            self.hint.setText("用数据线连接手机，在开发者选项中打开 USB 调试，并在手机上允许调试。")
-        elif network:
-            self.hint.setText("手机需已开启网络 ADB。只输入 IP 时使用端口 5555，也可以指定端口。")
-        else:
-            self.hint.setText("Android 11 及以上：打开无线调试，使用配对码配对。已配对可直接连接。")
+        self.hint.setText("用数据线连接手机，在开发者选项中打开 USB 调试，并在手机上允许调试。")
+        self.hint.setVisible(not (network or debug))
+        self.nearby.setVisible(network or debug)
+        if self.isVisible():
+            self.hub.browse(network or debug)
+        self.show_services()
 
     def show_message(self, text):
         self.note.setText(text)
@@ -292,6 +393,14 @@ class PhoneSettings(QWidget):
 
     def populate(self):
         previous = self.devices.currentData() or preferences()["preferred"]
+        if self.connect_target:
+            target = self.hub.devices.get(self.connect_target)
+            if not target:
+                target = next((s.device(self.hub.devices) for s in self.hub.services
+                               if s.endpoint == self.connect_target and s.kind != "_adb-tls-pairing"), None)
+            if target:
+                previous = target.serial
+                self.connect_target = ""
         items = []
         for device in self.hub.devices.values():
             title = f"{device.name}  ·  {device.transport}"
@@ -302,8 +411,10 @@ class PhoneSettings(QWidget):
             self.devices.clear()
             for text, serial in items:
                 self.devices.addItem(text, serial)
+        if self.devices.count():
             self.devices.setCurrentIndex(max(0, self.devices.findData(previous)))
         self.selection()
+        self.show_services()
 
     def selection(self):
         device = self.hub.devices.get(self.devices.currentData())
@@ -373,11 +484,11 @@ class PhoneDialog(Sheet):
         body = QWidget()
         body.setObjectName("settingsPage")
         content = QVBoxLayout(body)
-        content.setContentsMargins(18, 12, 18, 12)
+        content.setContentsMargins(18, 8, 18, 8)
         footer = QFrame()
         footer.setObjectName("deviceFooter")
         actions = QHBoxLayout(footer)
-        actions.setContentsMargins(18, 11, 18, 11)
+        actions.setContentsMargins(18, 9, 18, 9)
         self.page = PhoneSettings(hub, footer=actions)
         self.page.mode.currentIndexChanged.connect(self.center)
         self.footer = footer

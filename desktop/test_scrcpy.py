@@ -46,6 +46,103 @@ ZY no permissions (missing udev rules)
         self.assertEqual(devices["ABC1"].name, "Pixel 9")
         self.assertEqual([d.state for d in devices.values()], ["device", "unauthorized", "offline", "denied"])
 
+    def test_wireless_services_and_selection(self):
+        from scrcpy_devices import parse_services
+        hub = DeviceHub()
+        self.addCleanup(hub.deleteLater)
+        hub.allowed = True
+        run = self.enterContext(patch.object(hub, "run_adb"))
+        page = PhoneSettings(hub)
+        self.addCleanup(page.deleteLater)
+        self.addCleanup(page.close)
+        page.show()
+        self.assertTrue(hub.browsing)
+        hub.services = parse_services("""List of discovered mdns services
+living room  _adb._tcp.  192.168.1.2:5555
+living room  _adb._tcp.  192.168.1.2:5555
+adb-ABC  _adb-tls-pairing._tcp  192.168.1.3:31001
+adb-ABC  _adb-tls-connect._tcp.  192.168.1.3:42002
+other  _http._tcp  192.168.1.4:80
+bad  _adb._tcp  127.0.0.1:5555
+bad  _adb._tcp  192.168.1.4:99999
+bad  _adb._tcp  224.0.0.1:5555
+""")
+        self.assertEqual(len(hub.services), 3)
+        hub.services_changed.emit()
+        self.assertEqual(page.nearby.count(), 1)
+        page.nearby.activated.emit(0)
+        run.assert_called_with(["connect", "192.168.1.2:5555"], "")
+        page.debug_mode.click()
+        self.assertEqual(page.nearby.count(), 2)
+        self.assertEqual(page.pair_address.text(), "192.168.1.3:31001")
+        page.debug_address.setText("192.168.1.9:40000")
+        page.code.setText("001234")
+        hub.services_changed.emit()
+        self.assertEqual(page.debug_address.text(), "192.168.1.9:40000")
+        self.assertEqual(page.code.text(), "001234")
+        hub.services = []
+        hub.services_changed.emit()
+        self.assertFalse(page.code.text())
+        self.assertFalse(page.pair_address.text())
+        page.usb_mode.click()
+        self.assertFalse(hub.browsing)
+
+    def test_discovery_does_not_connect_ambiguous_or_cancelled_pair(self):
+        from time import monotonic
+        hub = DeviceHub()
+        self.addCleanup(hub.deleteLater)
+        hub.allowed = True
+        run = self.enterContext(patch.object(hub, "run_adb"))
+        hub.pending_pair = ("adb-X", "192.168.1.3", monotonic() + 20)
+        service = "adb-X _adb-tls-connect._tcp 192.168.1.3:"
+        hub.discovered(True, service + "42001\n" + service + "42002")
+        run.assert_not_called()
+        hub.wireless("disconnect", "192.168.1.3:42001")
+        run.reset_mock()
+        hub.discovered(True, service + "42002")
+        run.assert_not_called()
+        hub.pending_pair = ("adb-X", "192.168.1.3", monotonic() - 1)
+        hub.discovered(True, service + "42002")
+        run.assert_not_called()
+        hub.refresh()
+        self.assertIsNone(hub.pending_pair)
+        hub.devices = parse_devices("adb-X._adb-tls-connect._tcp device model:Pixel")
+        hub.pending_pair = ("adb-X", "192.168.1.3", monotonic() + 20)
+        connected = []
+        hub.connected.connect(lambda endpoint, network: connected.append(endpoint))
+        run.reset_mock()
+        hub.discovered(True, service + "42002")
+        run.assert_not_called()
+        self.assertEqual(connected, ["192.168.1.3:42002"])
+
+    def test_pair_waits_for_matching_connection(self):
+        class Reply(FakeProcess):
+            def arguments(self):
+                return self.argv
+
+            def readAllStandardOutput(self):
+                return self.output
+
+        hub = DeviceHub()
+        self.addCleanup(hub.deleteLater)
+        hub.allowed = True
+        self.enterContext(patch("scrcpy_devices.QProcess", Reply))
+        self.enterContext(patch("scrcpy_devices.tool", return_value="adb"))
+        hub.wireless("pair", "192.168.1.3:31001", "000123")
+        hub.action.output = b"Successfully paired to 192.168.1.3:31001 [guid=adb-ABC]"
+        hub.action.exit()
+        self.assertEqual(hub.discovery.argv, ["mdns", "services"])
+        hub.discovery.output = b"adb-XYZ _adb-tls-connect._tcp 192.168.1.3:41001"
+        hub.discovery.exit()
+        self.assertIsNone(hub.action)
+        hub.refresh()
+        hub.discovery.output = b"adb-ABC _adb-tls-connect._tcp 192.168.1.3:42002"
+        hub.discovery.exit()
+        self.assertEqual(hub.action.argv, ["connect", "192.168.1.3:42002"])
+        hub.enable(False)
+        self.assertFalse(hub.services)
+        self.assertIsNone(hub.pending_pair)
+
     def test_pairing_endpoint(self):
         self.assertEqual(address(" 192.168.1.2:34001 "), "192.168.1.2:34001")
         for invalid in ("-s", "192.168.1.1:0", "a:1", "192.168.1.1:65536", "1.2.3.4:45;id"):

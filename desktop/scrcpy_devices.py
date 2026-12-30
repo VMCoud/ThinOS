@@ -4,6 +4,7 @@ import ipaddress
 from pathlib import Path
 import re
 import shutil
+from time import monotonic
 
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 
@@ -61,8 +62,43 @@ def address(text, *, network=False):
     raise ValueError("请输入手机显示的 IPv4 地址和端口，例如 192.168.1.8:37123")
 
 
+@dataclass(frozen=True, order=True)
+class Service:
+    kind: str
+    name: str
+    endpoint: str
+
+    def device(self, devices):
+        serial = f"{self.name}.{self.kind}._tcp"
+        return devices.get(self.endpoint) or devices.get(serial) or devices.get(serial + ".")
+
+
+def parse_services(output):
+    services = set()
+    for line in output.splitlines():
+        fields = line.rsplit(None, 2)
+        if len(fields) != 3:
+            continue
+        name, service, endpoint = fields
+        kind = service.removesuffix(".")
+        if kind not in ("_adb._tcp", "_adb-tls-pairing._tcp", "_adb-tls-connect._tcp"):
+            continue
+        if not name.isprintable() or len(name) > 255:
+            continue
+        try:
+            endpoint = address(endpoint)
+            ip = ipaddress.IPv4Address(endpoint.partition(":")[0])
+        except ValueError:
+            continue
+        if ip.is_unspecified or ip.is_loopback or ip.is_multicast or ip.is_reserved:
+            continue
+        services.add(Service(kind.removesuffix("._tcp"), name, endpoint))
+    return sorted(services)
+
+
 class DeviceHub(QObject):
     changed = Signal()
+    services_changed = Signal()
     message = Signal(str)
     arrived = Signal(str)
     connected = Signal(str, bool)
@@ -72,6 +108,11 @@ class DeviceHub(QObject):
         self.devices = {}
         self.allowed = False
         self.scan = self.action = None
+        self.discovery = None
+        self.browsing = False
+        self.services = []
+        self.discovery_note = ""
+        self.pending_pair = None
         self.error = ""
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -85,6 +126,8 @@ class DeviceHub(QObject):
             self.refresh()
             return
         self.timer.stop()
+        self.pending_pair = None
+        self.browse(False)
         pending = (self.scan, self.action)
         self.scan = self.action = None
         self.error = ""
@@ -98,6 +141,43 @@ class DeviceHub(QObject):
     def refresh(self):
         if self.allowed and not self.scan and not self.action:
             self.run_adb(["devices", "-l"])
+        if self.pending_pair and monotonic() >= self.pending_pair[2]:
+            self.pending_pair = None
+            self.message.emit("已配对，未发现连接服务。请手动输入无线调试主页的连接地址。")
+        if self.allowed and (self.browsing or self.pending_pair) and not self.discovery and not self.action:
+            self.run_adb(["mdns", "services"])
+
+    def browse(self, enabled):
+        self.browsing = enabled and self.allowed
+        if self.browsing:
+            self.refresh()
+        elif not self.pending_pair:
+            proc, self.discovery = self.discovery, None
+            if proc:
+                proc.kill()
+            self.services = []
+            self.discovery_note = ""
+            self.services_changed.emit()
+
+    def discovered(self, ok, output):
+        self.services = parse_services(output) if ok else []
+        self.discovery_note = "附近暂无设备，可手动输入地址" if ok else "自动发现不可用，可手动输入地址"
+        self.services_changed.emit()
+        if not self.pending_pair or self.action:
+            return
+        guid, host, deadline = self.pending_pair
+        matches = [s for s in self.services if s.kind == "_adb-tls-connect"
+                   and s.name == guid and s.endpoint.partition(":")[0] == host]
+        if len(matches) != 1 or monotonic() >= deadline:
+            return
+        self.pending_pair = None
+        service = matches[0]
+        device = service.device(self.devices)
+        if device and device.state == "device":
+            self.connected.emit(service.endpoint, False)
+            self.message.emit("配对成功，设备已连接")
+        else:
+            self.wireless("connect", service.endpoint)
 
     def wireless(self, command, endpoint, code="", *, network=False):
         if not self.allowed:
@@ -114,12 +194,16 @@ class DeviceHub(QObject):
             self.message.emit("请输入手机上显示的六位配对码")
             return
         if command in ("pair", "connect", "disconnect"):
+            self.pending_pair = None
             self.network = network
             self.run_adb([command, target], code if command == "pair" else "")
 
     def run_adb(self, args, code=""):
         program = tool("adb")
         if not program:
+            if args[0] == "mdns":
+                self.discovered(False, "")
+                return
             self.error = "未安装 ADB"
             self.changed.emit()
             self.message.emit(self.error)
@@ -127,6 +211,8 @@ class DeviceHub(QObject):
         proc = QProcess(self)
         if args[0] == "devices":
             self.scan = proc
+        elif args[0] == "mdns":
+            self.discovery = proc
         else:
             self.action = proc
             self.message.emit("正在处理连接请求…")
@@ -149,16 +235,28 @@ class DeviceHub(QObject):
     def completed(self, code, status):
         proc = self.sender()
         proc.deleteLater()
-        if not self.allowed or proc not in (self.scan, self.action):
+        if not self.allowed or proc not in (self.scan, self.action, self.discovery):
             return
         ok = status == QProcess.NormalExit and code == 0
         text = bytes(proc.readAllStandardOutput()).decode(errors="replace")
+        if proc is self.discovery:
+            self.discovery = None
+            self.discovered(ok, text)
+            return
         if proc is self.action:
             self.action = None
             command, target = proc.arguments()
             if command == "pair":
                 success = ok and "successfully paired" in text.lower()
                 note = "配对成功，请改用无线调试主页的连接端口" if success else "配对失败，请检查配对端口和配对码"
+                guid = re.search(r"\[guid=([a-zA-Z0-9_.-]+)\]", text)
+                if success and guid:
+                    self.pending_pair = (guid[1], target.partition(":")[0], monotonic() + 20)
+                    note = "配对成功，正在查找这台手机的连接端口…"
+                    # A query started before pairing may still contain an old port.
+                    if self.discovery:
+                        self.discovery.kill()
+                        self.discovery = None
             elif command == "connect":
                 if ok and text.strip().lower().startswith(("connected to ", "already connected to ")):
                     self.connected.emit(target, self.network)

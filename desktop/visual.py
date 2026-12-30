@@ -66,6 +66,10 @@ QLabel#phoneBadge { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #42b5
 QDialog#phoneDialog QFrame#deviceGroup QCheckBox { padding: 3px 0; }
 QDialog#phoneDialog QPushButton#primary { min-width: 70px; }
 QDialog#phoneDialog QComboBox#phoneSelector { font-size: 16px; font-weight: 600; }
+QComboBox#nearbyPhones { background: $field; color: $accent; border: 1px solid $rule; border-radius: 8px; min-height: 28px; font-size: 13px; }
+QComboBox#nearbyPhones:hover, QComboBox#nearbyPhones:focus { background: $hover; border-color: $focus; }
+QComboBox#nearbyPhones:disabled { color: $muted; }
+QComboBox#nearbyPhones QAbstractItemView::item { min-height: 34px; padding: 0 10px; }
 QDialog#phoneDialog QLabel#online { color: $success; font-size: 13px; }
 QFrame#adbModes { background: $sidebar; border: 1px solid $rule; border-radius: 10px; }
 QFrame#adbModes QPushButton { background: transparent; border: 1px solid transparent; min-height: 28px; border-radius: 7px; font-weight: 600; }
