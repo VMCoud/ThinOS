@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 
 
 TOOLS = Path(__file__).resolve().parents[1] / "android"
-SERIAL = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:\-\[\]%]{0,254}")
+SERIAL = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:\-\[\]%]{0,254}(?: \([0-9]+\)\._adb-tls-connect\._tcp\.?)?")
 STATES = {"device": "在线", "unauthorized": "请在手机上允许调试",
           "offline": "离线", "denied": "缺少 USB 权限，请重新插入"}
 
@@ -35,6 +35,8 @@ def parse_devices(output):
     devices = {}
     for line in output.splitlines():
         fields = line.split()
+        if len(fields) >= 3 and fields[1].startswith("("):
+            fields[:2] = [" ".join(fields[:2])]
         if len(fields) < 2 or not SERIAL.fullmatch(fields[0]):
             continue
         serial, state = fields[:2]
@@ -67,6 +69,16 @@ class Service:
     kind: str
     name: str
     endpoint: str
+
+    @property
+    def identity(self):
+        # Android may rename a conflicting mDNS instance to "GUID (2)".
+        return re.sub(r" \([0-9]+\)$", "", self.name), self.endpoint.partition(":")[0]
+
+    @property
+    def instance(self):
+        suffix = re.search(r" \(([0-9]+)\)$", self.name)
+        return int(suffix[1]) if suffix else 1
 
     def device(self, devices):
         serial = f"{self.name}.{self.kind}._tcp"
@@ -113,6 +125,7 @@ class DeviceHub(QObject):
         self.services = []
         self.discovery_note = ""
         self.pending_pair = None
+        self.refused = {}
         self.error = ""
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -152,6 +165,7 @@ class DeviceHub(QObject):
         if self.browsing:
             self.refresh()
         elif not self.pending_pair:
+            self.refused.clear()
             proc, self.discovery = self.discovery, None
             if proc:
                 proc.kill()
@@ -160,14 +174,32 @@ class DeviceHub(QObject):
             self.services_changed.emit()
 
     def discovered(self, ok, output):
-        self.services = parse_services(output) if ok else []
+        services = parse_services(output) if ok else []
         self.discovery_note = "附近暂无设备，可手动输入地址" if ok else "自动发现不可用，可手动输入地址"
+        self.refused = {s: until for s, until in self.refused.items() if until > monotonic()}
+        groups = {}
+        for service in services:
+            if service.kind == "_adb-tls-connect":
+                groups.setdefault(service.identity, []).append(service)
+        hidden = set()
+        for group in groups.values():
+            online = [s for s in group if (d := s.device(self.devices)) and d.state == "device"]
+            candidates = online or [s for s in group if s not in self.refused]
+            if not online and len(candidates) > 1:
+                # A collision suffix is only a hint. ADB confirms the transport.
+                # Keep tied ports visible for manual selection.
+                highest = max(s.instance for s in candidates)
+                newest = [s for s in candidates if s.instance == highest]
+                if len(newest) == 1:
+                    candidates = newest
+            hidden.update(set(group) - set(candidates))
+        self.services = [s for s in services if s not in hidden]
         self.services_changed.emit()
         if not self.pending_pair or self.action:
             return
         guid, host, deadline = self.pending_pair
         matches = [s for s in self.services if s.kind == "_adb-tls-connect"
-                   and s.name == guid and s.endpoint.partition(":")[0] == host]
+                   and s.identity == (guid, host)]
         if len(matches) != 1 or monotonic() >= deadline:
             return
         self.pending_pair = None
@@ -178,6 +210,8 @@ class DeviceHub(QObject):
             self.message.emit("配对成功，设备已连接")
         else:
             self.wireless("connect", service.endpoint)
+            if self.action:
+                self.pending_pair = (guid, host, deadline)
 
     def wireless(self, command, endpoint, code="", *, network=False):
         if not self.allowed:
@@ -216,7 +250,10 @@ class DeviceHub(QObject):
         else:
             self.action = proc
             self.message.emit("正在处理连接请求…")
-        proc.setStandardErrorFile(QProcess.nullDevice())
+        if args[0] == "connect":
+            proc.setProcessChannelMode(QProcess.MergedChannels)
+        else:
+            proc.setStandardErrorFile(QProcess.nullDevice())
         proc.finished.connect(self.completed)
         proc.errorOccurred.connect(self.failed)
         timeout = QTimer(proc)
@@ -258,11 +295,21 @@ class DeviceHub(QObject):
                         self.discovery.kill()
                         self.discovery = None
             elif command == "connect":
-                if ok and text.strip().lower().startswith(("connected to ", "already connected to ")):
+                if "connection refused" not in text.lower():
+                    self.pending_pair = None
+                if ok and any(line.lower().startswith(("connected to ", "already connected to "))
+                              for line in text.splitlines()):
                     self.connected.emit(target, self.network)
                     note = f"已连接 {target}，请在手机上确认调试授权"
                 elif self.network:
                     note = "连接失败，请确认手机已开启网络 ADB，并核对 IP 和端口"
+                elif "connection refused" in text.lower():
+                    note = "手机拒绝连接，请核对无线调试主页的最新连接端口"
+                    for service in self.services:
+                        if service.kind == "_adb-tls-connect" and service.endpoint == target:
+                            self.refused[service] = monotonic() + 30
+                elif "authenticate" in text.lower():
+                    note = "无线调试认证失败，请在手机上重新配对"
                 else:
                     note = "连接失败，请使用无线调试主页的连接端口并检查配对状态"
             else:

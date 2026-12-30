@@ -72,6 +72,7 @@ class PhoneSettings(QWidget):
             hub.changed.connect(self.populate)
             hub.message.connect(self.show_message)
             hub.services_changed.connect(self.show_services)
+            hub.services_changed.connect(self.reconnect_debug)
             hub.connected.connect(self.connected)
             self.populate()
             if self.standalone:
@@ -246,6 +247,8 @@ class PhoneSettings(QWidget):
         self.network_address.setAccessibleName("网络 ADB 地址")
         self.network_address.setPlaceholderText("手机 IP 或 IP:端口，默认 5555")
         self.debug_address = QLineEdit(saved["debug_address"])
+        self.debug_attempt = ""
+        self.debug_address.textEdited.connect(self.pause_reconnect)
         self.debug_address.setAccessibleName("无线调试连接地址")
         self.debug_address.setPlaceholderText("无线调试主页的 IP:连接端口")
         for field in (self.network_address, self.debug_address):
@@ -277,8 +280,32 @@ class PhoneSettings(QWidget):
         super().hideEvent(event)
 
     def edit_pair(self):
+        self.pause_reconnect()
         self.auto_pair = ""
         self.code.clear()
+
+    def pause_reconnect(self):
+        self.debug_attempt = None
+
+    def reconnect_debug(self):
+        if (not self.isVisible() or not self.debug_mode.isChecked() or self.debug_attempt is None
+                or self.hub.pending_pair or self.nearby.view().isVisible()
+                or self.hub.action or self.code.text() or self.debug_address.hasFocus()):
+            return
+        identity = store().value("debug_identity", "")
+        matches = [s for s in self.hub.services if s.kind == "_adb-tls-connect"
+                   and self.identity_key(s) == identity]
+        if len(matches) != 1:
+            return
+        service = matches[0]
+        if self.debug_attempt == service.endpoint:
+            return
+        self.connect_service(service)
+
+    @staticmethod
+    def identity_key(service):
+        guid, host = service.identity
+        return f"{guid}@{host}"
 
     def fill_pair(self, endpoint):
         if self.pair_address.text() != endpoint:
@@ -333,19 +360,30 @@ class PhoneSettings(QWidget):
             self.show_services()
             return
         if service.kind == "_adb-tls-pairing":
+            self.pause_reconnect()
             self.fill_pair(service.endpoint)
             self.code.setFocus()
             return
+        self.connect_service(service)
+
+    def connect_service(self, service):
         network = service.kind == "_adb"
+        if not network:
+            self.debug_attempt = service.endpoint
         field = self.network_address if network else self.debug_address
         field.setText(service.endpoint)
         device = service.device(self.hub.devices)
         if device and device.state == "device":
-            self.connected(service.endpoint, network)
+            self.hub.connected.emit(service.endpoint, network)
         else:
             self.hub.wireless("connect", service.endpoint, network=network)
 
     def connected(self, endpoint, network):
+        if not network:
+            self.debug_attempt = endpoint
+            identities = {self.identity_key(s) for s in self.hub.services
+                          if s.kind == "_adb-tls-connect" and s.endpoint == endpoint}
+            store().setValue("debug_identity", identities.pop() if len(identities) == 1 else "")
         field = self.network_address if network else self.debug_address
         if not field.hasFocus():
             field.setText(endpoint)
@@ -379,11 +417,16 @@ class PhoneSettings(QWidget):
         self.note.setVisible(bool(text) and not self.usb_mode.isChecked())
 
     def pair(self):
+        self.pause_reconnect()
         self.hub.wireless("pair", self.pair_address.text(), self.code.text())
         self.code.clear()
 
     def wireless(self, command):
         network = self.network_mode.isChecked()
+        if not network:
+            self.pause_reconnect()
+            if command == "disconnect":
+                store().remove("debug_identity")
         field = self.network_address if network else self.debug_address
         self.hub.wireless(command, field.text(), network=network)
 

@@ -115,6 +115,81 @@ bad  _adb._tcp  224.0.0.1:5555
         run.assert_not_called()
         self.assertEqual(connected, ["192.168.1.3:42002"])
 
+    def test_rotated_port_prefers_online_transport(self):
+        from time import monotonic
+        hub = DeviceHub()
+        self.addCleanup(hub.deleteLater)
+        hub.allowed = True
+        run = self.enterContext(patch.object(hub, "run_adb"))
+        hub.devices = parse_devices("192.168.1.3:43217 device model:Phone")
+        hub.pending_pair = ("adb-X", "192.168.1.3", monotonic() + 20)
+        connected = []
+        hub.connected.connect(lambda target, network: connected.append(target))
+        hub.discovered(True, """adb-X _adb-tls-connect._tcp 192.168.1.3:41845
+adb-X (2) _adb-tls-connect._tcp 192.168.1.3:43217
+adb-X _adb-tls-connect._tcp 192.168.1.4:41845
+adb-Y _adb-tls-connect._tcp 192.168.1.3:41000""")
+        self.assertEqual(connected, ["192.168.1.3:43217"])
+        run.assert_not_called()
+        self.assertEqual({s.endpoint for s in hub.services},
+                         {"192.168.1.3:43217", "192.168.1.4:41845", "192.168.1.3:41000"})
+
+    def test_pair_matches_renamed_service_only_on_same_host(self):
+        from time import monotonic
+        hub = DeviceHub()
+        self.addCleanup(hub.deleteLater)
+        hub.allowed = True
+        run = self.enterContext(patch.object(hub, "run_adb"))
+        hub.pending_pair = ("adb-X", "192.168.1.3", monotonic() + 20)
+        hub.discovered(True, "adb-X (2) _adb-tls-connect._tcp 192.168.1.4:43217")
+        run.assert_not_called()
+        hub.discovered(True, "adb-X (12) _adb-tls-connect._tcp 192.168.1.3:43217")
+        run.assert_called_once_with(["connect", "192.168.1.3:43217"], "")
+
+    def test_renamed_mdns_transport_is_selectable(self):
+        from scrcpy_devices import parse_services
+        serial = "adb-X (2)._adb-tls-connect._tcp"
+        devices = parse_devices(serial + "\tdevice model:Phone transport_id:2")
+        service, = parse_services("adb-X (2) _adb-tls-connect._tcp 192.168.1.3:43217")
+        device = service.device(devices)
+        self.assertEqual(device.serial, serial)
+        self.assertIn("--serial=" + serial, arguments(device.serial, DEFAULTS))
+
+    def test_debug_reconnects_known_phone_and_respects_disconnect(self):
+        from tempfile import TemporaryDirectory
+        from PySide6.QtCore import QSettings
+        from scrcpy_settings import save_connection
+        settings = QSettings(self.enterContext(TemporaryDirectory()) + "/phone.ini", QSettings.IniFormat)
+        self.enterContext(patch("scrcpy_settings.store", return_value=settings))
+        hub = DeviceHub()
+        self.addCleanup(hub.deleteLater)
+        hub.allowed = True
+        hub.connected.connect(save_connection)
+        run = self.enterContext(patch.object(hub, "run_adb"))
+        page = PhoneSettings(hub)
+        self.addCleanup(page.deleteLater)
+        self.addCleanup(page.close)
+        page.show()
+        page.debug_mode.click()
+        old = "192.168.1.3:41845"
+        new = "192.168.1.3:43217"
+        hub.devices = parse_devices(old + " device model:Phone")
+        hub.discovered(True, "adb-X _adb-tls-connect._tcp " + old)
+        hub.connected.emit(old, False)
+        hub.devices = {}
+        run.reset_mock()
+        hub.discovered(True, "adb-Y _adb-tls-connect._tcp " + new)
+        run.assert_not_called()
+        updated = "adb-X (2) _adb-tls-connect._tcp " + new
+        hub.discovered(True, updated)
+        hub.discovered(True, updated)
+        run.assert_called_once_with(["connect", new], "")
+        hub.connected.emit(new, False)
+        page.disconnect_button.click()
+        run.reset_mock()
+        hub.discovered(True, updated)
+        run.assert_not_called()
+
     def test_pair_waits_for_matching_connection(self):
         class Reply(FakeProcess):
             def arguments(self):
@@ -136,9 +211,19 @@ bad  _adb._tcp  224.0.0.1:5555
         hub.discovery.exit()
         self.assertIsNone(hub.action)
         hub.refresh()
-        hub.discovery.output = b"adb-ABC _adb-tls-connect._tcp 192.168.1.3:42002"
+        broadcast = (b"adb-ABC _adb-tls-connect._tcp 192.168.1.3:42002\n"
+                     b"adb-ABC (2) _adb-tls-connect._tcp 192.168.1.3:41845")
+        hub.discovery.output = broadcast
+        hub.discovery.exit()
+        self.assertEqual(hub.action.argv, ["connect", "192.168.1.3:41845"])
+        hub.action.output = b"failed to connect to 192.168.1.3:41845: Connection refused"
+        hub.action.exit()
+        hub.discovery.output = broadcast
         hub.discovery.exit()
         self.assertEqual(hub.action.argv, ["connect", "192.168.1.3:42002"])
+        hub.action.output = b"connected to 192.168.1.3:42002"
+        hub.action.exit()
+        self.assertIsNone(hub.pending_pair)
         hub.enable(False)
         self.assertFalse(hub.services)
         self.assertIsNone(hub.pending_pair)
