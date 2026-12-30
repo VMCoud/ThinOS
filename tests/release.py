@@ -126,7 +126,8 @@ class ReleaseTest(unittest.TestCase):
             for module in ("remote_devices", "telemetry", "diagnostics", "remote_control", "peripherals", "usb", "printer", "camera", "hardware", "monitor",
                            "security", "redirection", "quick_panel", "network", "audio", "display", "bluetooth", "input_devices",
                            "power", "device_policy", "moonlight", "moonlight_pair", "moonlight_settings", "moonlight_host",
-                           "moonlight_discovery", "moonlight_library", "scrcpy", "scrcpy_settings", "scrcpy_devices", "cursor_theme"):
+                           "moonlight_discovery", "moonlight_library", "scrcpy", "scrcpy_settings", "scrcpy_devices",
+                           "cursor_theme", "session_manager"):
                 self.assertTrue(tar.getmember(f"ThinOS-linux/desktop/{module}.py").isfile())
             self.assertTrue(tar.getmember("ThinOS-linux/deploy/admin.py").isfile())
             self.assertTrue(tar.getmember("ThinOS-linux/desktop/settings.py").isfile())

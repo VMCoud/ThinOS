@@ -116,6 +116,7 @@ class ScrcpySession(QObject):
             self.stop()
             return
         if self.toolbar:
+            self.toolbar.bind_session(self)
             self.toolbar.leave.connect(self.stop)
             if self.options["control"]:
                 self.toolbar.androidKey.connect(self.key)
@@ -173,12 +174,12 @@ class ScrcpySession(QObject):
             self.finish("手机连接已断开")
             return
         self.attempts += 1
+        self.retry.start(min(8000, 2000 * self.attempts))
         self.status.emit(f"等待手机重新上线 · {self.attempts}/6")
         if self.device.transport == "无线" and ":" in self.device.serial and not self.hub.action:
             network = self.options["network_address"] == self.device.serial
             self.hub.wireless("connect", self.device.serial, network=network)
         self.hub.refresh()
-        self.retry.start(min(8000, 2000 * self.attempts))
 
     def stop(self):
         self.stopped = True

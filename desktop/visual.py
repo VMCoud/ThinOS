@@ -498,6 +498,10 @@ def session_icon(kind, light=True):
                 p.drawLine(3, y, x - 2, y)
                 p.drawLine(x + 2, y, 21, y)
                 p.drawEllipse(QPointF(x, y), 2, 2)
+        elif kind == "switch":
+            p.drawRoundedRect(QRectF(3, 4, 13, 11), 2, 2)
+            p.setBrush(QColor(colors(light)["panel"]))
+            p.drawRoundedRect(QRectF(8, 9, 13, 11), 2, 2)
         elif kind == "info":
             p.drawEllipse(QPointF(12, 12), 9, 9)
             p.drawLine(12, 11, 12, 16)
@@ -664,6 +668,7 @@ class Card(QPushButton):
         self.probe = None
         self.host_status = ""
         self.streaming = False
+        self.session_state = ""
         self.profile = profile
         self.default = default
         self.host = (f"{profile['host']}  ·  {profile['moonlight']['app']}" if "moonlight" in profile
@@ -677,7 +682,7 @@ class Card(QPushButton):
 
     @property
     def status(self):
-        return "串流中" if self.streaming else self.host_status
+        return self.session_state or ("串流中" if self.streaming else self.host_status)
 
     def set_status(self, text):
         self.host_status = text
@@ -733,9 +738,17 @@ class Card(QPushButton):
                 monitor(p, pad, pad, 54 * unit)
                 text_x, text_bottom = pad, h - pad
                 status_x, status_y = pad + 66 * unit, pad
-            status = (self.status or "Moonlight") if "moonlight" in self.profile else "RDP"
+            status = self.status or ("Moonlight" if "moonlight" in self.profile else "RDP")
             status_width = w - pad - status_x - (64 if self.default else 0)
-            p.setPen(QColor(theme["accent"]))
+            color = theme["accent"]
+            if self.session_state:
+                color = theme["success" if status in ("已连接", "串流中") else "warning"]
+                p.setBrush(QColor(color))
+                p.setPen(NONE)
+                p.drawEllipse(QPointF(status_x + 4, status_y + 12.5), 4, 4)
+                status_x += 14
+                status_width -= 14
+            p.setPen(QColor(color))
             p.setFont(font(max(12, 14 * unit), QFont.Weight.DemiBold))
             p.drawText(QRectF(status_x, status_y, status_width, 25), LEFT,
                        p.fontMetrics().elidedText(status, Qt.ElideRight, int(status_width)))

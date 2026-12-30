@@ -92,6 +92,8 @@ class SessionToolbar(QFrame):
         self.stats = ""
         self.overlay = None
         self.showing_info = False
+        self.foreground = True
+        self.manager = getattr(owner, "sessions", None)
         self.slide = QPropertyAnimation(self, b"pos", self)
         self.slide.setDuration(190)
         self.slide.setEasingCurve(QEasingCurve.OutCubic)
@@ -175,6 +177,10 @@ class SessionToolbar(QFrame):
         self.disconnect = control("断开连接", "power", lambda: self.leave.emit(False))
         self.disconnect.setObjectName("disconnect")
         row.addWidget(self.info)
+        if self.manager:
+            self.switcher = control("切换会话", "switch", lambda: self.manager.popup(self.switcher))
+            self.switcher.setToolTip(("切换会话  " + self.manager.shortcut_label()).strip())
+            row.addWidget(self.switcher)
         row.addWidget(self.home)
         divider = label("", "separator")
         divider.setFixedSize(1, 22)
@@ -233,6 +239,22 @@ class SessionToolbar(QFrame):
         self.dismiss.setSingleShot(True)
         self.dismiss.timeout.connect(self._collapse)
         self.poll.start(100)
+
+    def bind_session(self, handler):
+        if self.manager:
+            owner = self.manager.owner
+            self.set_foreground(owner.busy and handler is owner.active_session)
+
+    def set_foreground(self, active):
+        self.foreground = active
+        if active:
+            self.poll.start(100)
+        else:
+            self.poll.stop()
+            self.dismiss.stop()
+            self._collapse()
+            if self.overlay:
+                self.overlay.hide()
 
     def apply_theme(self, light):
         self.light = light
@@ -322,7 +344,7 @@ class SessionToolbar(QFrame):
         if self.showing_info:
             self.detail.setText(self.details + "\n" + self.stats)
             self._fit()
-        if not visible:
+        if not visible or not self.foreground:
             if self.overlay:
                 self.overlay.hide()
             return
@@ -337,6 +359,9 @@ class SessionToolbar(QFrame):
         self.overlay.raise_()
 
     def _track(self):
+        if self.manager and QApplication.activePopupWidget():
+            self.dismiss.stop()
+            return
         pos = QCursor.pos()
         screen = QApplication.screenAt(pos)
         if screen:
@@ -397,6 +422,9 @@ class SessionToolbar(QFrame):
         self._fit()
 
     def _confirm_home(self):
+        if self.manager:
+            self.manager.home()
+            return
         self._close_panel()
         self.confirm.show()
         self.cancel.show()

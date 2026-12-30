@@ -20,6 +20,7 @@ class Home(QWidget):
         super().__init__()
         self.profiles = []
         self.streaming_id = ""
+        self.sessions = {}
         self.default = ""
         self.cards = []
         self.page = 0
@@ -114,6 +115,9 @@ class Home(QWidget):
             self.phone_card.setText(f"{title} · {selected.transport} 投屏")
             self.phone_card.setToolTip(f"{selected.name} · {selected.transport}")
         self.phone_button.setText(f"手机投屏 ({len(online)})" if online else "手机投屏")
+        if "@phone" in self.sessions:
+            self.phone_button.setText("返回投屏")
+            self.phone_card.hide()
 
     def message(self, text="", action=""):
         self.note.setText(text or ("方向键  选择桌面        Enter  连接        Esc  取消" if self.cards else ""))
@@ -182,6 +186,7 @@ class Home(QWidget):
             self.grid.setRowStretch(i, int(i < self.rows))
         for i, profile in enumerate(self.profiles[start:start+self.capacity]):
             card = Card(profile, profile["id"] == self.default)
+            card.session_state = self.sessions.get(profile["id"], "")
             if "moonlight" in profile:
                 card.probe = HostProbe(card, profile["host"])
                 card.probe.changed.connect(card.set_status)
@@ -209,6 +214,12 @@ class Home(QWidget):
     def selected_slot(self):
         return next((i for i, card in enumerate(self.cards)
                      if card.profile["id"] == self.selected_id), 0)
+
+    def set_sessions(self, states):
+        self.sessions = states
+        for card in self.cards:
+            card.session_state = states.get(card.profile["id"], "")
+            card.update()
 
     def set_streaming(self, profile_id):
         self.streaming_id = profile_id

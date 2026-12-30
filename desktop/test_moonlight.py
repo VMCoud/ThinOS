@@ -166,6 +166,33 @@ class MoonlightTests(unittest.TestCase):
         self.assertFalse(bar.overlay.isVisible())
         proc.exit()
 
+    def test_two_streams_retry_independently(self):
+        from main import Launcher
+        from test_desktop import FakeSession, fixture
+        with patch.object(Launcher, "poll"):
+            w = Launcher("test", "http://127.0.0.1:8765", FakeSession, True)
+        self.addCleanup(w.deleteLater)
+        self.addCleanup(w.close)
+        other = self.profile | {"id": "testmoon2", "host": "other.test"}
+        self.profile["moonlight"]["reconnect"] = True
+        w.sync(fixture() | {"profiles": [self.profile, other], "defaultId": self.profile["id"]})
+        w.connect_profile(self.profile)
+        first = w.active_session
+        first.proc.launch()
+        first.connected()
+        w.sessions.home()
+        w.connect_profile(other)
+        second = w.active_session
+        self.assertIsNot(first, second)
+        second.proc.launch()
+        second.connected()
+        first.proc.exit(75)
+        self.assertEqual(w.home.cards[0].status, "重连中")
+        self.assertEqual(w.home.cards[1].status, "串流中")
+        self.assertIs(w.active_session, second)
+        second.proc.exit()
+        first.stop()
+
     def test_native_status_and_pairing_errors(self):
         session = MoonlightSession()
         done = []

@@ -77,6 +77,7 @@ class MoonlightSession(QObject):
             self.stop()
             return
         if self.toolbar:
+            self.toolbar.bind_session(self)
             self.toolbar.leave.connect(self.leave)
         self.streaming.emit(self.profile["id"])
         self.status.emit("Moonlight 串流中。按 Ctrl+Alt+Shift+Q 可结束串流。")

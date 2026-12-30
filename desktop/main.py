@@ -21,6 +21,7 @@ from device import DevicePanel
 from remote_control import RemoteControl
 from redirection import grants
 from session_toolbar import SessionToolbar
+from session_manager import SessionManager
 from moonlight import MoonlightSession
 from scrcpy import ScrcpySession
 from scrcpy_devices import DeviceHub
@@ -41,16 +42,16 @@ class Launcher(QWidget):
         self.setMinimumSize(960, 704)
         self.viewer = viewer
         self.api = ConfigAPI(origin, self)
+        self.session_factory = session_factory
+        self.sessions = SessionManager(self)
         self.session = session_factory(self)
         self.stream = MoonlightSession(self)
         self.active_session = self.session
-        self.rdp_grants = {}
         self.phones = DeviceHub(self)
         self.reconnect = Reconnect(self)
         self.phone = ScrcpySession(self.phones, self)
         for handler in (self.session, self.stream, self.phone):
-            handler.status.connect(self.session_status)
-            handler.finished.connect(self.session_finished)
+            self.bind_session(handler)
         self.data = None
         self.online = False
         self.busy = self.stopping = False
@@ -95,7 +96,6 @@ class Launcher(QWidget):
         self.home.openRequested.connect(self.connect_profile)
         self.home.adminRequested.connect(self.unlock)
         self.home.cancelRequested.connect(self.cancel)
-        self.stream.streaming.connect(self.home.set_streaming)
         self.poll_timer = QTimer(self)
         self.poll_timer.timeout.connect(self.poll)
         self.poll_timer.start(3000)
@@ -105,20 +105,42 @@ class Launcher(QWidget):
         QApplication.instance().installEventFilter(self)
         self.poll()
 
+    def bind_session(self, handler):
+        handler.status.connect(self.session_status)
+        handler.finished.connect(self.session_finished)
+        if isinstance(handler, MoonlightSession):
+            handler.streaming.connect(self.stream_changed)
+
+    def stream_changed(self, profile_id):
+        self.sessions.set_state(self.sender(), "串流中" if profile_id else "重连中")
+
+    def available_session(self, first, factory):
+        if first not in self.sessions.entries:
+            return first
+        handler = factory(self)
+        self.bind_session(handler)
+        return handler
+
     def show_phones(self):
         devices = () if self.phones.error else self.phones.devices.values()
         self.home.show_phones(self.phones.allowed, devices, preferences()["preferred"])
 
     def phone_arrived(self, serial):
         options = preferences()
-        if (options["auto"] and options["preferred"] == serial and not self.device_panel
+        if (not self.busy and self.phone not in self.sessions.entries
+                and options["auto"] and options["preferred"] == serial and not self.device_panel
                 and self.countdown is None and not QApplication.activeModalWidget()):
             self.open_phone(serial)
 
     def open_phone(self, serial):
-        if (not self.phones.allowed or self.busy or self.editor or self.unlock_box
+        if (not self.phones.allowed or self.editor or self.unlock_box
                 or self.password_box or not self.online):
             return
+        if self.phone in self.sessions.entries:
+            self.sessions.switch(self.phone)
+            return
+        if self.busy:
+            self.sessions.home()
         if not serial:
             self.cancel_countdown()
             if not self.phone_dialog:
@@ -139,6 +161,7 @@ class Launcher(QWidget):
             self.device_panel.accept()
         self.active_session = self.phone
         options = preferences()
+        self.sessions.add(self.phone, {"id": "@phone", "name": "iDroid" if options["idroid"] else "手机投屏"})
         self.begin_connection("正在启动 iDroid…" if options["idroid"] else "正在启动 Android 投屏…")
         self.phone.start(device, options)
 
@@ -173,8 +196,8 @@ class Launcher(QWidget):
     def update_policy(self):
         current = viewer_policy(self.data)
         allowed = current["security"]["scrcpy"]
-        if not allowed and self.busy and self.active_session is self.phone:
-            self.cancel()
+        if not allowed:
+            self.sessions.stop(self.phone)
         if not allowed and self.phone_dialog:
             self.phone_dialog.reject()
         self.phones.enable(allowed)
@@ -254,8 +277,7 @@ class Launcher(QWidget):
         self.api.cancel()
         self.api.logout(self.admin)
         self.admin = None
-        if self.busy and not self.stopping:
-            self.active_session.stop()
+        self.sessions.stop_all()
         super().closeEvent(event)
 
     def admin_request(self, token, callback, config=None):
@@ -308,13 +330,7 @@ class Launcher(QWidget):
         if self.password_box and self.destination not in data["profiles"]:
             self.password_box.reject()
             self.home.message("桌面配置已更改，请重新选择。")
-        if self.busy and self.active_session is self.session and self.rdp_grants:
-            profile = next((p for p in data["profiles"] if p["id"] == self.rdp_id
-                            and "moonlight" not in p), None)
-            if not profile or not self.rdp_grants.items() <= grants(profile, security(data)).items():
-                self.cancel()
-        if self.busy and self.stream.profile and self.stream.profile not in data["profiles"]:
-            self.cancel()
+        self.sessions.sync(data)
         self.data = data
         self.update_policy()
         if self.editor:
@@ -352,7 +368,7 @@ class Launcher(QWidget):
         elif self.busy and not self.stopping:
             self.stopping = True
             self.home.message("正在断开…")
-            self.active_session.stop()
+            self.sessions.stop(self.active_session)
         else:
             self.cancel_countdown()
 
@@ -416,7 +432,7 @@ class Launcher(QWidget):
             elif error:
                 self.editor.set_busy(False, error)
             else:
-                self.data = data
+                self.sync(data)
                 self.editor.load(data)
 
         self.admin_request(self.admin, loaded)
@@ -432,7 +448,7 @@ class Launcher(QWidget):
             elif error:
                 self.editor.set_busy(False, error)
             else:
-                self.data = data
+                self.sync(data)
                 self.editor.load(data)
                 self.editor.message.setText("配置已保存。")
 
@@ -462,18 +478,25 @@ class Launcher(QWidget):
         self.poll()
 
     def connect_profile(self, profile):
-        if self.busy or self.editor or self.password_box or self.unlock_box:
+        if self.editor or self.password_box or self.unlock_box or self.device_panel:
             return
         self.cancel_countdown()
+        existing = self.sessions.find(profile["id"])
+        if existing:
+            self.sessions.switch(existing)
+            return
         if not self.online or not self.data or profile not in self.data["profiles"]:
             self.home.message("请等待配置同步后再连接。")
             return
+        if self.busy:
+            self.sessions.home()
         if "moonlight" in profile:
-            self.active_session = self.stream
+            stream = self.available_session(self.stream, MoonlightSession)
+            self.active_session = stream
+            self.sessions.add(stream, profile)
             self.begin_connection("正在连接 Sunshine 主机…")
-            self.stream.start(profile)
+            stream.start(profile)
             return
-        self.active_session = self.session
         self.destination = profile
         account = (profile["domain"] + "\\" if profile["domain"] else "") + profile["username"]
         box = Prompt(self, "连接远程桌面",
@@ -483,14 +506,15 @@ class Launcher(QWidget):
 
         def start(secret):
             box.accept()
+            session = self.available_session(self.session, self.session_factory)
+            self.active_session = session
+            session.security = security(self.data)
+            self.sessions.add(session, profile, grants(profile, session.security))
             self.begin_connection("正在连接…")
             try:
-                self.session.security = security(self.data)
-                self.rdp_id = profile["id"]
-                self.rdp_grants = grants(profile, self.session.security)
-                self.session.start(dict(profile), secret)
+                session.start(dict(profile), secret)
             except (ValueError, RuntimeError, OSError):
-                self.session_finished("无法启动远程桌面，请检查配置和客户端。")
+                session.finished.emit("无法启动远程桌面，请检查配置和客户端。")
 
         def dismissed():
             self.password_box = None
@@ -509,22 +533,30 @@ class Launcher(QWidget):
             else:
                 self.phone_dialog.reject()
         self.busy = True
+        self.stopping = False
         self.home.message(message, "断开连接")
-        self.home.set_busy(True)
         self.unlock_button.setEnabled(False)
 
     def session_status(self, text):
+        handler = self.sender()
+        if handler is self.phone and self.phone.retry.isActive():
+            self.sessions.set_state(handler, "重连中")
+        if handler is not self.active_session:
+            return
         if self.busy and not self.stopping:
             if self.phone_dialog and self.sender() is self.phone and self.phone.proc:
                 self.phone_dialog.accept()
             self.home.message(text, "断开连接")
 
     def session_finished(self, text):
-        if self.phone_dialog:
+        handler = self.sender() or self.active_session
+        self.sessions.remove(handler)
+        if handler is not self.active_session or not self.busy:
+            return
+        if self.phone_dialog and handler is self.phone:
             self.phone_dialog.page.setEnabled(True)
             self.phone_dialog.footer.setEnabled(True)
             self.phone_dialog.page.detail.setText(text)
-        self.rdp_grants = {}
         if self.device_panel:
             self.device_panel.reject()
         self.busy = self.stopping = False

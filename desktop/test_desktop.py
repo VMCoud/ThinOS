@@ -181,6 +181,50 @@ class LauncherTests(unittest.TestCase):
         home.configure(changed)
         self.assertEqual(home.cards[0].profile["name"], "更新")
 
+    def test_background_revoked_on_admin_save(self):
+        w = self.show()
+        w.connect_profile(w.data["profiles"][1])
+        w.password_box.field.setText("test-only")
+        w.password_box.go.click()
+        w.sessions.home()
+        editor = self.unlock()
+        draft = copy.deepcopy(w.data)
+        draft["profiles"].pop(1)
+        w.save(draft)
+        self.wait_for(lambda: w.data["revision"] == 2)
+        self.assertEqual(w.session.stops, 1)
+        self.assertIs(w.editor, editor)
+
+    def test_parallel_desktops_and_background_exit(self):
+        w = self.show()
+        first, second = w.data["profiles"][:2]
+        for profile in (first, second):
+            w.connect_profile(profile)
+            w.password_box.field.setText("test-only")
+            w.password_box.go.click()
+            self.assertTrue(w.home.gallery.isEnabled())
+            w.sessions.home()
+            self.assertTrue(w.home.gallery.isEnabled())
+        self.assertEqual(len(w.sessions.entries), 2)
+        self.assertEqual(w.session.stops, 0)
+        w.home.cards[0].click()
+        self.assertIsNone(w.password_box)
+        self.assertIs(w.active_session, w.session)
+        w.sessions.cycle(1)
+        other = w.active_session
+        self.assertIsNot(other, w.session)
+        w.session.status.emit("后台更新")
+        self.assertNotEqual(w.home.note.text(), "后台更新")
+        updated = copy.deepcopy(w.data)
+        updated["profiles"].pop(0)
+        updated["defaultId"] = second["id"]
+        w.sync(updated)
+        self.assertEqual(w.session.stops, 1)
+        self.assertTrue(w.busy)
+        self.assertIs(w.active_session, other)
+        w.cancel()
+        self.assertFalse(w.sessions.entries)
+
     def test_revoke_only_active_rdp_channels(self):
         from device_policy import SECURITY
         from redirection import EMPTY

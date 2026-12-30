@@ -273,6 +273,16 @@ class SessionTests(unittest.TestCase):
         self.assertNotIn("terminate", proc.calls)
         proc.exit()
 
+    def test_background_toolbar_ignores_hot_edge(self):
+        bar = session_toolbar.SessionToolbar(None, "host", "Moonlight")
+        self.addCleanup(bar.shutdown)
+        bar.set_foreground(False)
+        bar.show_stats(60, 1, "CPU", True)
+        self.assertFalse(bar.poll.isActive())
+        self.assertFalse(bar.overlay and bar.overlay.isVisible())
+        bar.set_foreground(True)
+        self.assertTrue(bar.poll.isActive())
+
     def test_toolbar_mask_has_opaque_edges(self):
         bar = session_toolbar.SessionToolbar(None, "host", "Moonlight")
         self.addCleanup(bar.shutdown)

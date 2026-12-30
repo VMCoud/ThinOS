@@ -1,7 +1,8 @@
-"""One foreground FreeRDP 3 session, driven by the Qt event loop."""
+"""One independently switchable FreeRDP 3 client."""
 
 from ipaddress import IPv4Address
 import re
+from uuid import uuid4
 
 from PySide6.QtCore import (QObject, QProcess, QProcessEnvironment, QTemporaryDir,
                             QTimer, Signal)
@@ -116,8 +117,20 @@ class Session(QObject):
         self._h264 = False
         self.security = SECURITY.copy()
         self.channels = set()
-        if QApplication.instance() and QApplication.platformName() == "xcb":
+        first = getattr(parent, "session", None)
+        if isinstance(first, Session):
+            self.channels = first.channels.copy()
+            self._h264 = first._h264
+        elif QApplication.instance() and QApplication.platformName() == "xcb":
             self._probe_codecs()
+
+    @property
+    def proc(self):
+        return self._proc
+
+    @property
+    def toolbar(self):
+        return self._toolbar
 
     def _probe_codecs(self):
         # Probe once before login. No server address, credentials or retries.
@@ -149,6 +162,9 @@ class Session(QObject):
         try:
             performance = load_performance()
             args = _arguments(profile, performance, self._h264, self.security, self.channels)
+            if hasattr(self.parent(), "sessions"):
+                self.window_title = "ThinOS-RDP-" + uuid4().hex
+                args.extend(["/t:" + self.window_title, "-grab-keyboard"])
             line = _password_line(password)
         except ValueError as error:
             self.finished.emit(str(error))
@@ -279,6 +295,7 @@ class Session(QObject):
         self._toolbar = toolbar
         message = "远程桌面客户端已启动，正在处理连接。"
         if self._toolbar is not None:
+            self._toolbar.bind_session(self)
             self._toolbar.leave.connect(self._leave)
             self.destroyed.connect(self._toolbar.deleteLater)
             message += "将鼠标移到屏幕顶部中央可显示工具栏。"
