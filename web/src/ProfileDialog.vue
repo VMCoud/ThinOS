@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { X } from '@lucide/vue'
-import { parseProfile, newStream, presets, presetOptions, streamNumbers, streamSwitches, codecs, decoders } from './config.js'
+import { redirectOptions, parseProfile, newStream, presets, presetOptions, streamNumbers, streamSwitches, codecs, decoders } from './config.js'
 
 const props = defineProps({ editor: Object, busy: Boolean, disabled: Boolean, warning: String })
 const emit = defineEmits(['submit', 'cancel'])
@@ -17,6 +17,7 @@ const fields = [
 ]
 const dialog = ref(null)
 const form = reactive({ port: 3389, username: '', domain: '', audio: true, clipboard: false, ...profile })
+form.redirect = { usb: '', ...profile.redirect }
 const stream = reactive({ ...(profile.moonlight ?? newStream()) })
 const moon = ref(!!profile.moonlight)
 const preset = computed(() => Object.keys(presets).find(name =>
@@ -119,6 +120,20 @@ function submit() {
           <label class="toggle-line">共享剪贴板
             <input v-model="form.clipboard" type="checkbox" class="switch" role="switch" :disabled="busy">
           </label>
+          <details class="redirect">
+            <summary>外设重定向</summary>
+            <p class="hint">受终端安全策略和 FreeRDP 客户端能力限制。</p>
+            <div class="stream-grid options">
+              <label v-for="(title, key) in redirectOptions" :key="key" class="toggle-line">{{ title }}
+                <input v-model="form.redirect[key]" type="checkbox" class="switch" role="switch" :disabled="busy">
+              </label>
+            </div>
+            <label class="stream-app">指定 USB 外设
+              <input id="usb" v-model="form.redirect.usb" :disabled="busy" placeholder="厂商号:产品号，留空关闭"
+                     :aria-invalid="!!errors.usb" @input="delete errors.usb">
+              <span v-if="errors.usb" class="error">{{ errors.usb }}</span>
+            </label>
+          </details>
         </template>
       </template>
       <p v-if="warning" class="error" role="alert">{{ warning }}</p>

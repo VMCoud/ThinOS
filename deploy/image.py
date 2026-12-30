@@ -12,7 +12,7 @@ ARCHIVE = "ThinOS-linux-amd64.tar.gz"
 ISO = "ThinOS-13.8-amd64-netinst.iso"
 PRESEED = """# Disk selection, partitioning, user accounts and confirmation stay interactive.
 tasksel tasksel/first multiselect standard
-d-i pkgsel/include string python3 python3-pyside6.qtwidgets python3-pyside6.qtnetwork freerdp3-x11 xinit xserver-xorg-core xserver-xorg-input-libinput x11-xserver-utils x11-utils xauth openbox fonts-noto-cjk pulseaudio-utils pipewire-audio network-manager polkitd avahi-daemon avahi-utils libsdl2-2.0-0 libavcodec61 libavutil59 libswscale8 libopus0 libssl3t64 libcurl4t64 libtinyxml2-11 libgl1-mesa-dri mesa-va-drivers libva2 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libpulse0
+d-i pkgsel/include string python3 python3-cryptography iproute2 iputils-ping ca-certificates python3-pyside6.qtwidgets python3-pyside6.qtnetwork freerdp3-x11 xinit xserver-xorg-core xserver-xorg-input-libinput x11-xserver-utils x11-utils xauth openbox fonts-noto-cjk pulseaudio-utils pipewire-audio libspa-0.2-bluetooth bluez xinput x11-xkb-utils numlockx udisks2 cups cups-client ffmpeg pciutils vainfo sound-theme-freedesktop network-manager polkitd avahi-daemon avahi-utils libsdl2-2.0-0 libavcodec61 libavutil59 libswscale8 libopus0 libssl3t64 libcurl4t64 libtinyxml2-11 libgl1-mesa-dri mesa-va-drivers libva2 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libpulse0
 d-i preseed/late_command string cp /cdrom/thinos.tgz /target/tmp/thinos.tgz && in-target mkdir -p /opt && in-target tar --no-same-owner -xzf /tmp/thinos.tgz -C /opt && in-target /usr/bin/python3 -I /opt/ThinOS-linux/deploy/kiosk.py enable && in-target rm /tmp/thinos.tgz
 """
 BIOS = """label thinos

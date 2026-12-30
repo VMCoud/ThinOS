@@ -69,6 +69,7 @@ class SettingsTest(unittest.TestCase):
 
     def test_network_selection(self):
         data = UID + r":802-11-wireless:yes:Office\:A" + "\ninvalid:wifi:no:bad\n"
+        self.assertEqual(list(networks(data, wifi=False)), [])
         self.assertEqual(list(networks(data)), [("已激活 · Office:A", UID)])
         with patch("settings.which", return_value=None):
             row = NetworkRow()

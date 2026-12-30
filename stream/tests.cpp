@@ -1,10 +1,15 @@
 #include "session.h"
+#include "stats.h"
 #include "input.h"
 #include "host.h"
 #include <iostream>
 #include <cerrno>
 
 int main() {
+    VideoSample sample;
+    if (sample.meanUs() != -1 || sample.kbps(0)) return 9;
+    sample = {3000000, 2, 4600, 4};
+    if (sample.meanUs() != 2300 || sample.kbps(1200) != 20000) return 10;
     auto options = parseOptions({"pc", "Desktop", "--resolution", "1920x1080",
         "--fps", "60", "--bitrate", "20000", "--video-codec", "auto",
         "--video-decoder", "hardware", "--no-audio", "--absolute-mouse", "--vsync"});

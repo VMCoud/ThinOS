@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { ArrowRight, CircleAlert, Eye, EyeOff, UserRound, KeyRound, LoaderCircle, LockKeyhole } from '@lucide/vue'
 
-defineProps({ busy: Boolean, error: String })
+defineProps({ busy: Boolean, error: String, fleet: Boolean })
 const emit = defineEmits(['login'])
 const username = ref('admin')
 const input = ref(null)
@@ -21,7 +21,7 @@ function submit() {
     <section class="login-panel panel">
       <div class="brand"><img src="/favicon.svg" alt="">ThinOS</div>
       <h1>管理员登录</h1>
-      <p>管理此设备的远程桌面和启动设置</p>
+      <p>{{ fleet ? '登录 ThinOS 集中管理中心' : '管理此设备的远程桌面和启动设置' }}</p>
       <form @submit.prevent="submit">
         <label for="account">用户名</label>
         <div class="login-field">

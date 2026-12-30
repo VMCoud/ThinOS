@@ -40,7 +40,30 @@ class ImageTests(unittest.TestCase):
         self.assertIn("StateDirectoryMode=0700", kiosk.SERVICE)
         self.assertIn("User=" + kiosk.SERVER, kiosk.SERVICE)
         self.assertNotIn("admin.token", kiosk.SERVICE)
+        self.assertIn("/run/thinos/seat.token", kiosk.SERVICE)
         self.assertIn("--autologin " + kiosk.PANEL, kiosk.AUTOLOGIN)
+
+    def test_storage_policy(self):
+        import runpy
+        import sqlite3
+        from contextlib import closing
+        enabled = runpy.run_path(str(Path(kiosk.__file__).with_name("device-policy.py")))["storage_enabled"]
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.db"
+            self.assertFalse(enabled(path))
+            self.assertFalse(path.exists())
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE settings (id INTEGER PRIMARY KEY, document BLOB)")
+                for source, expected in [('{}', False), ('bad', False),
+                                         ('{"securityPolicy":{"storage":1}}', False),
+                                         ('{"securityPolicy":{"storage":true}}', True),
+                                         ('{"securityPolicy":{"storage":false}}', False)]:
+                    db.execute("INSERT OR REPLACE INTO settings VALUES (1,?)", (source,))
+                    db.commit()
+                    self.assertIs(enabled(path), expected)
+        self.assertIn("polkit.Result.NO", kiosk.FILES[kiosk.POLICY_RULE])
+        self.assertIn("SocketMode=0600", kiosk.FILES[kiosk.POLICY_SOCKET])
+        self.assertIn("User=" + kiosk.SERVER, kiosk.FILES[kiosk.POLICY_SERVICE])
 
     def test_wrong_media_rejected(self):
         with TemporaryDirectory() as tmp:
@@ -55,9 +78,13 @@ class ImageTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             unit, getty = root / "thinos.service", root / "autologin.conf"
-            files = {unit: kiosk.SERVICE, getty: kiosk.AUTOLOGIN}
+            watch = root / "thinos-update.path"
+            policy = root / "thinos-policy.socket"
+            rule = root / "10-thinos-storage.rules"
+            files = {watch: kiosk.FILES[kiosk.UPDATE_PATH], unit: kiosk.SERVICE, getty: kiosk.AUTOLOGIN, policy: kiosk.FILES[kiosk.POLICY_SOCKET],
+                     rule: kiosk.FILES[kiosk.POLICY_RULE]}
             with patch.multiple(kiosk, ROOT=root, SCRIPT=Path(kiosk.__file__).resolve(),
-                                UNIT=unit, GETTY=getty, FILES=files), \
+                                UNIT=unit, GETTY=getty, POLICY_SOCKET=policy, UPDATE_PATH=watch, FILES=files), \
                     patch.object(os, "getuid", return_value=0, create=True), \
                     patch.object(os.path, "lexists", return_value=False), \
                     patch.object(os, "access", return_value=True), \
@@ -67,6 +94,9 @@ class ImageTests(unittest.TestCase):
 
                 kiosk.configure(True)
                 self.assertEqual(getty.read_text(), kiosk.AUTOLOGIN)
+                self.assertIn(policy.name, run.call_args.args[0])
+                self.assertIn(watch.name, run.call_args.args[0])
+                self.assertTrue(rule.exists())
                 with self.assertRaises(SystemExit):
                     getty.write_text("different")
                     kiosk.configure(False)
@@ -74,6 +104,10 @@ class ImageTests(unittest.TestCase):
                 getty.write_text(kiosk.AUTOLOGIN)
                 kiosk.configure(False)
                 self.assertFalse(getty.exists())
+                self.assertFalse(rule.exists())
+                self.assertFalse(policy.exists())
+                self.assertFalse(watch.exists())
+                run.assert_any_call(["systemctl", "disable", "--now", policy.name], check=True)
                 self.assertFalse(unit.exists())
                 self.assertTrue(run.called)
 

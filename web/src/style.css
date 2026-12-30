@@ -1,54 +1,65 @@
 :root {
-  color-scheme: dark;
-  --base: #070e20;
-  --panel: #0e1b34;
-  --rule: #233755;
-  --blue: #478cff;
-  --text: #f1f6ff;
-  --muted: #abc0e2;
-  --accent: #7ab3ff;
-  --focus: #9bcaff;
-  --control: #142644;
-  --border: #324c70;
-  --hover: #20395e;
-  --field: #09152c;
-  --placeholder: #8699ba;
-  --danger: #ffadaf;
-  --danger-bg: #2a1e32;
-  --danger-border: #613545;
-  --danger-hover: #462334;
-  --error: #ffc28d;
-  --shadow: #02091b40;
-  --veil: #020817bc;
-  font: 15px/1.55 "Segoe UI", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
+  color-scheme: light;
+  --base: #f5f5f7;
+  --panel: #fff;
+  --rule: #d8d8df;
+  --blue: #0066d6;
+  --text: #1d1d1f;
+  --muted: #53545c;
+  --accent: #0066cc;
+  --focus: #007aff;
+  --control: #fff;
+  --border: #c8c8ce;
+  --hover: #e8f2ff;
+  --field: #f8f8fa;
+  --placeholder: #686872;
+  --danger: #bb2520;
+  --danger-bg: #ffefee;
+  --danger-border: #ffc9c5;
+  --danger-hover: #ffdad7;
+  --error: #aa301a;
+  --success: #08784b;
+  --track: #c5c5cc;
+  --shadow: #25264619;
+  --veil: #17172c55;
+  --glass: #ffffffbd;
+  --highlight: #ffffffdc;
+  --wallpaper: .6;
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Segoe UI", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
   color: var(--text);
   background: var(--base);
+  accent-color: var(--blue);
 }
-/* Keep controls and native dialogs on the same palette as the launcher. */
-:root[data-theme="light"] {
-  color-scheme: light;
-  --base: #eaf3ff;
-  --panel: #fff;
-  --rule: #c1d4ed;
-  --blue: #2464d7;
-  --text: #142a50;
-  --muted: #435e80;
-  --accent: #1655b9;
-  --focus: #1655b9;
-  --control: #f6faff;
-  --border: #a5bddb;
-  --hover: #dfedff;
-  --field: #f6faff;
-  --placeholder: #546b89;
-  --danger: #a01e31;
-  --danger-bg: #fff2f3;
-  --danger-border: #efb9c3;
-  --danger-hover: #ffdee3;
-  --error: #9c3b13;
-  --shadow: #324e751a;
-  --veil: #142a5066;
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --base: #1c1c1e;
+  --panel: #2c2c2e;
+  --rule: #454549;
+  --blue: #0a84ff;
+  --text: #f5f5f7;
+  --muted: #c2c2cb;
+  --accent: #72b7ff;
+  --focus: #55aaff;
+  --control: #3a3a3c;
+  --border: #59595e;
+  --hover: #394c67;
+  --field: #222224;
+  --placeholder: #a2a2ab;
+  --danger: #ff938d;
+  --danger-bg: #502f31;
+  --danger-border: #793f41;
+  --danger-hover: #703638;
+  --error: #ffad91;
+  --success: #63db96;
+  --track: #626267;
+  --shadow: #05051355;
+  --veil: #08080cb0;
+  --glass: #242428cf;
+  --highlight: #ffffff12;
+  --wallpaper: .35;
 }
-:root[data-theme="light"] body::before { opacity: .22 }
+:root[data-theme="dark"] body::before { filter: saturate(2.2) brightness(.52) }
 * { box-sizing: border-box }
 body, h1, h2, p, ol, input { margin: 0 }
 body::before {
@@ -56,10 +67,12 @@ body::before {
   position: fixed;
   inset: 0;
   background: url('./aurora.svg') center / 100% 100% no-repeat;
+  opacity: var(--wallpaper);
+  pointer-events: none;
   z-index: -1;
 }
 h1, h2 { font-weight: 600; line-height: 1.4 }
-h1 { font-size: 28px }
+h1 { font-size: 28px; letter-spacing: -.025em }
 h2 { font-size: 19px }
 svg { flex: none }
 p, bdi, h2, .endpoint { overflow-wrap: anywhere }
@@ -71,7 +84,7 @@ button, .brand, .bar, .section-heading, .tools, .actions, .toggle-line, .login-f
   gap: 8px;
 }
 button, input, select, .login-field {
-  border-radius: 9px;
+  border-radius: 10px;
   border: 1px solid transparent;
   min-width: 0;
 }
@@ -84,9 +97,15 @@ button {
   white-space: nowrap;
   font-weight: 500;
 }
-.primary { background: #2464d7; border-color: var(--blue); color: white; font-weight: 650 }
-.primary:enabled:hover { background: #205bc4 }
-.secondary { background: var(--control); border-color: var(--border) }
+.primary {
+  background: linear-gradient(#0876e5, #0063d1);
+  border-color: #0066d6;
+  color: white;
+  font-weight: 600;
+  box-shadow: inset 0 1px #ffffff30, 0 2px 5px #005db52b;
+}
+.primary:enabled:hover { background: #0061c9 }
+.secondary { background: var(--control); border-color: var(--border); box-shadow: 0 1px 2px var(--shadow) }
 .secondary:enabled:hover, .icon-button:enabled:hover, .logout:enabled:hover { background: var(--hover); color: var(--text) }
 .danger { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border) }
 .danger:enabled:hover { background: var(--danger-hover) }
@@ -101,6 +120,12 @@ input:not(.switch), select, .login-field {
   background: var(--field);
   border-color: var(--border);
 }
+button:enabled:active { filter: brightness(.9) }
+input:not(.switch):focus-visible, select:focus-visible, .login-field:focus-within {
+  border-color: var(--focus);
+  outline: 3px solid color-mix(in srgb, var(--focus) 27%, transparent);
+  outline-offset: 0;
+}
 input::placeholder { color: var(--placeholder) }
 label { display: block; font-size: 14px; color: var(--text) }
 .hint, #session-hint, .count, .account, .version { color: var(--muted); font-size: 13px }
@@ -110,31 +135,41 @@ input[aria-invalid="true"]:not(.switch) { border-color: var(--danger) }
   background: var(--panel);
   border: 1px solid var(--rule);
   border-radius: 18px;
-  box-shadow: 0 20px 56px var(--shadow);
+  box-shadow: 0 12px 36px var(--shadow), 0 2px 5px var(--shadow), inset 0 1px var(--highlight);
 }
-.brand { font: 650 24px "Segoe UI", sans-serif; letter-spacing: -.7px; gap: 11px }
+.brand { font-weight: 650; font-size: 24px; letter-spacing: -.7px; gap: 11px }
 .brand img { width: 37px; height: 37px }
 
 /* Keep the login field and its reveal button within one focus ring. */
 .login-page { min-height: 100dvh; display: grid; place-items: center; padding: 80px 20px }
 .login-panel { width: min(432px, 100%); min-width: 0; padding: clamp(24px, 5vw, 44px) }
-.login-panel .brand { margin-bottom: 38px }
+.login-panel {
+  border-radius: 24px;
+  border-color: var(--highlight);
+  box-shadow: 0 25px 75px var(--shadow), 0 4px 14px var(--shadow);
+}
+.login-panel .brand { margin-bottom: 32px }
+.login-panel .brand img { width: 44px; height: 44px }
 .login-panel h1 + p, .empty p, dialog p:not(.error) { margin-top: 10px; color: var(--muted) }
 .login-panel form { margin: 32px 0 22px }
 .login-field { margin-top: 9px; padding-right: 5px; height: 49px; color: var(--muted) }
 .login-field + label { margin-top: 18px }
 .credentials label { margin-top: 16px }
 .credentials input { margin-top: 7px }
-.login-field:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px #478cff25 }
 .login-field input:not(.switch) { padding: 0; outline: 0; border: 0; background: transparent; color: var(--text) }
 .login-panel .primary { width: 100%; margin-top: 22px; min-height: 46px }
 #session-hint { justify-content: center }
 
 /* Desktop library */
-header { background: var(--base); border-bottom: 1px solid var(--rule) }
+header:not(.login-bar), .fleet aside {
+  background: var(--glass);
+  backdrop-filter: saturate(150%) blur(28px);
+  border-bottom: 1px solid var(--rule);
+}
 .login-bar { position: absolute; inset: 0 0 auto; background: transparent; border: 0 }
 .login-bar .bar { justify-content: end }
-.theme-toggle { padding: 0 13px; flex: none }
+.theme-toggle { padding: 0 13px; flex: none; border-radius: 22px }
+.theme-toggle svg { color: var(--accent) }
 .wrap { width: min(1160px, 92%); margin-inline: auto }
 .bar { min-height: 80px; gap: 24px }
 .bar .brand { margin-right: auto }
@@ -151,12 +186,13 @@ header { background: var(--base); border-bottom: 1px solid var(--rule) }
 .banner { grid-column: 1 / -1; padding: 13px 18px; margin: 0; background: var(--danger-bg); border-radius: 10px }
 .section-heading { gap: 14px; margin-bottom: 23px; min-height: 42px }
 .section-heading button { margin-left: auto }
-.count { font-variant-numeric: tabular-nums; white-space: nowrap }
+.count { border-radius: 20px; background: var(--glass); padding: 2px 10px; font-variant-numeric: tabular-nums; white-space: nowrap }
 .empty { display: grid; justify-items: center; align-content: center; min-height: 395px; text-align: center; padding: 32px 20px }
 .illustration img { width: 137px; margin-bottom: 19px }
 .empty button { margin-top: 25px }
-.desktop-list { padding: 0; list-style: none }
+.desktop-list { overflow: hidden; padding: 0; list-style: none }
 .desktop-list li { display: flex; align-items: center; gap: 20px; padding: 24px }
+.desktop-list li:hover { background: color-mix(in srgb, var(--hover) 45%, transparent) }
 .desktop-list li + li { border-top: 1px solid var(--rule) }
 .desktop-list img { width: 64px }
 .details { min-width: 0; flex: 1 }
@@ -171,7 +207,8 @@ header { background: var(--base); border-bottom: 1px solid var(--rule) }
 .startup h2 { gap: 11px; padding-bottom: 21px; border-bottom: 1px solid var(--rule) }
 .startup-fields > label { margin-top: 21px }
 .select-box { position: relative; margin-top: 9px }
-select { appearance: none; padding-right: 37px; text-overflow: ellipsis; cursor: pointer }
+select { text-overflow: ellipsis; cursor: pointer }
+.select-box select { appearance: none; padding-right: 37px }
 .select-box svg { position: absolute; right: 14px; top: 15px; pointer-events: none }
 .toggle-line { justify-content: space-between; margin-top: 17px }
 .hint { margin-top: 9px }
@@ -180,20 +217,25 @@ select { appearance: none; padding-right: 37px; text-overflow: ellipsis; cursor:
   width: 42px;
   height: 24px;
   border-radius: 20px;
-  background: #485c7e;
+  background: var(--track);
+  flex: none;
   cursor: pointer;
   padding: 2px;
 }
-.switch::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: white }
+.switch::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #0003 }
 .switch:checked { background: var(--blue) }
 .switch:checked::before { transform: translateX(18px) }
 .actions { margin-top: 26px; justify-content: end; gap: 12px }
 .startup .actions button { flex: 1 }
 dialog.panel { width: min(510px, 94%); max-height: 94dvh; color: inherit; background: var(--panel); padding: 28px }
-dialog::backdrop { background: var(--veil) }
+dialog.panel { box-shadow: 0 28px 90px #0003, 0 3px 10px var(--shadow) }
+dialog::backdrop { background: var(--veil); backdrop-filter: blur(6px) }
 body:has(dialog[open]) { overflow: hidden }
 .protocol-field, .stream-app { margin: 16px 0 12px }
 .protocol-field select, .stream-app input, .stream-grid input:not(.switch), .stream-grid select { margin-top: 6px }
+.redirect { margin-top: 18px; border-top: 1px solid var(--rule); padding-top: 14px }
+.redirect summary { cursor: pointer; font-weight: 600 }
+.redirect .stream-app { display: block; margin-top: 16px }
 .stream-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px }
 .stream-grid.options { border-top: 1px solid var(--rule); margin-top: 18px; padding-top: 12px }
 .stream-grid .toggle-line { margin: 0; font-size: 14px }
@@ -205,6 +247,8 @@ body:has(dialog[open]) { overflow: hidden }
 .notice { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); background: var(--control); border: 1px solid var(--border); padding: 12px 20px; border-radius: 12px; white-space: nowrap }
 @media (prefers-reduced-motion: no-preference) {
   .spin { animation: turn 1s linear infinite }
+  button { transition: background-color .15s, box-shadow .15s, border-color .15s }
+  .switch { transition: background-color .18s }
   .switch::before { transition: transform .15s }
 }
 @keyframes turn { to { transform: rotate(360deg) } }

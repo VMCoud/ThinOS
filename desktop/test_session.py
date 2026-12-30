@@ -107,10 +107,18 @@ class SessionTests(unittest.TestCase):
         proc.exit()
         self.assertEqual(self.results, [""])
 
+    def test_clipboard_file_policy(self):
+        from device_policy import SECURITY
+        self.session.security = SECURITY
+        proc = self.start(clipboard=True)
+        self.assertIn("/clipboard:files-to:off", proc.argv)
+        self.assertNotIn("+clipboard", proc.argv)
+        proc.exit()
+
     def test_domain_and_redirection(self):
         proc = self.start(host="192.0.2.10", port=65535, username="张三", domain="ACME",
                           audio=False, clipboard=True)
-        for arg in ("/v:192.0.2.10:65535", "/u:张三", "/d:ACME", "+clipboard", "/audio-mode:2"):
+        for arg in ("/v:192.0.2.10:65535", "/u:张三", "/d:ACME", "/clipboard:files-to:off", "/audio-mode:2"):
             self.assertIn(arg, proc.argv)
         self.assertFalse(any(arg.startswith("/sound") for arg in proc.argv))
         proc.launch()
@@ -261,6 +269,25 @@ class SessionTests(unittest.TestCase):
         self.assertNotIn("terminate", proc.calls)
         proc.exit()
 
+    def test_toolbar_mask_has_opaque_edges(self):
+        bar = session_toolbar.SessionToolbar(None, "host", "Moonlight")
+        self.addCleanup(bar.shutdown)
+        bar.show()
+        for expanded in (False, True):
+            if expanded:
+                bar.info.click()
+            image = bar.grab().toImage()
+            mask = bar.mask()
+            self.assertFalse(mask.contains(QPoint(0, 0)))
+            for surface in ([bar.strip, bar.panel] if expanded else [bar.strip]):
+                rect = surface.geometry()
+                self.assertFalse(mask.contains(rect.topLeft()))
+                for y in range(rect.top(), rect.bottom() + 1):
+                    x = next(x for x in range(rect.left(), rect.right()) if mask.contains(QPoint(x, y)))
+                    pixel = image.pixelColor(x, y)
+                    self.assertEqual(pixel.alpha(), 255, (x, y))
+                    self.assertGreater(pixel.lightness(), 140, (x, y))
+
     def test_long_session_name_fits_detail(self):
         host = "x" * 253
         bar = session_toolbar.SessionToolbar(None, host, "Moonlight")
@@ -284,6 +311,31 @@ class SessionTests(unittest.TestCase):
             self.assertTrue(bar.panel.isHidden())
             self.assertEqual(bar.reader.argv[0], "get-volume")
         proc.exit()
+
+    def test_toolbar_live_audio_grant(self):
+        from PySide6.QtWidgets import QWidget
+        from device_policy import DEFAULTS
+        owner = QWidget()
+        self.addCleanup(owner.deleteLater)
+        owner.open_quick = lambda: None
+        owner.data = {"devicePolicy": DEFAULTS | {"audio": False}}
+        bar = session_toolbar.SessionToolbar(owner, "host")
+        self.addCleanup(bar.shutdown)
+        bar.show()
+        bar.set_audio_allowed(True)
+        bar.strip.layout().activate()
+        self.assertGreaterEqual(bar.strip.width(), bar.strip.sizeHint().width())
+
+    def test_toolbar_denied_audio(self):
+        bar = session_toolbar.SessionToolbar(None, "host")
+        self.addCleanup(bar.shutdown)
+        bar.set_audio_allowed(False)
+        self.assertTrue(bar.sound_group.isHidden())
+        with patch.object(session_toolbar, "volume_command") as command:
+            bar.volume[1].click()
+            command.assert_not_called()
+        bar.set_audio_allowed(True)
+        self.assertFalse(bar.sound_group.isHidden())
 
     def test_volume_levels_and_mute(self):
         self.assertEqual(session_toolbar.volume_level("Volume: 0.52 [MUTED]"), 52)

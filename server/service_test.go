@@ -29,6 +29,55 @@ func encode(t *testing.T, c Config) string {
 	return string(b)
 }
 
+func TestPeripheralConfig(t *testing.T) {
+	raw := encode(t, sample())
+	policy := `{"storage":false,"usb":false,"clipboard":true,"files":false,"microphone":false,"camera":false,"printer":false,"hardware":true,"monitor":true,"peripherals":true,"preview":false,"printing":false}`
+	redirect := `{"drive":true,"microphone":true,"printer":false,"camera":false,"usb":"1234:abcd"}`
+	raw = strings.Replace(raw, "{", `{"securityPolicy":`+policy+",", 1)
+	raw = strings.Replace(raw, `"profiles":[{`, `"profiles":[{"redirect":`+redirect+",", 1)
+	c, err := parseConfig([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(encode(t, c), "1234:abcd") {
+		t.Fatal("lost redirect")
+	}
+	for _, bad := range []string{
+		strings.Replace(raw, "1234:abcd", "auto", 1),
+		strings.Replace(raw, "true", "null", 1),
+		strings.Replace(raw, redirect, "{}", 1),
+		strings.Replace(raw, policy, "null", 1),
+		strings.Replace(raw, "drive", "Drive", 1),
+		strings.Replace(raw, redirect, `{"drive":true,`+redirect[1:], 1),
+	} {
+		if _, err := parseConfig([]byte(bad)); err == nil {
+			t.Fatal("invalid policy accepted")
+		}
+	}
+}
+
+func TestDevicePolicy(t *testing.T) {
+	raw := encode(t, sample())
+	add := func(policy string) string {
+		return raw[:len(raw)-1] + `,"devicePolicy":` + policy + "}"
+	}
+	policy := `{"wifi":true,"network":false,"audio":false,"microphone":true,"display":true,"bluetooth":false,"input":false,"shutdown":true,"reboot":false,"suspend":false,"hibernate":false,"idle":true}`
+	c, err := parseConfig([]byte(add(policy)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(encode(t, c), "devicePolicy") {
+		t.Fatal("policy lost")
+	}
+	for _, bad := range []string{"null", "{}", strings.Replace(policy, "true", "1", 1),
+		strings.Replace(policy, "true", "null", 1), strings.Replace(policy, "wifi", "Wifi", 1),
+		strings.Replace(policy, "{", `{"wifi":true,`, 1)} {
+		if _, err := parseConfig([]byte(add(bad))); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
 func TestValidation(t *testing.T) {
 	orig := sample()
 	raw := encode(t, orig)

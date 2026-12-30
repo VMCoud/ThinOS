@@ -2,6 +2,7 @@
 
 import os
 import re
+from string import Template
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QProcess, QProcessEnvironment,
                             QPropertyAnimation, QRectF, QSize, QTimer, Qt, Signal)
@@ -9,7 +10,8 @@ from PySide6.QtGui import QColor, QCursor, QLinearGradient, QPainter, QPainterPa
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QVBoxLayout, QWidget)
 
-from visual import label, session_icon
+from device_policy import permissions, security
+from visual import colors, label, session_icon
 
 
 def make_toolbar(owner, endpoint, mode):
@@ -41,33 +43,34 @@ def volume_level(text):
     return int(match[1]) if match else None
 
 
-BAR_STYLE = """
-#sessionBar QLabel { color: #182337; font-size: 13px; background: transparent; }
+BAR_STYLE = Template("""
+#sessionBar QLabel { color: $ink; font-size: 13px; background: transparent; }
+#sessionBar QLabel#stats { background: $panel; padding: 8px 12px; }
 #sessionBar QLabel#protocol { font-size: 14px; font-weight: 600; }
-#sessionBar QLabel#summary { color: #52647c; font-size: 12px; }
-#sessionBar QLabel#onlineDot { background: #16af72; border-radius: 4px; }
-#sessionBar QLabel#separator { background: #c8d2df; }
+#sessionBar QLabel#summary { color: $muted; font-size: 12px; }
+#sessionBar QLabel#onlineDot { background: #30c56b; border-radius: 4px; }
+#sessionBar QLabel#separator { background: $border; }
 #sessionBar QFrame#soundGroup {
-    background: #e3eaf3; border: 1px solid #d8e1ee; border-radius: 18px;
+    background: $base; border: 1px solid $rule; border-radius: 18px;
 }
 #sessionBar QLabel#level { font-size: 13px; font-weight: 600; }
 #sessionBar QPushButton {
-    color: #182337; background: transparent; padding: 0; min-height: 34px;
+    color: $ink; background: transparent; padding: 0; min-height: 34px;
     border: none; border-radius: 17px; font-size: 14px;
 }
-#sessionBar QPushButton:hover { background: #d6e5fc; }
-#sessionBar #soundGroup QPushButton:hover { background: #ffffff; }
-#sessionBar QPushButton:pressed, #sessionBar #soundGroup QPushButton:pressed { background: #c3d8f8; }
+#sessionBar QPushButton:hover { background: $hover; }
+#sessionBar #soundGroup QPushButton:hover { background: $panel; }
+#sessionBar QPushButton:pressed, #sessionBar #soundGroup QPushButton:pressed { background: $pressed; }
 #sessionBar QPushButton:disabled { background: transparent; }
-#sessionBar QPushButton#disconnect { background: #ffe4e5; }
-#sessionBar QPushButton#disconnect:hover { background: #ffced1; }
-#sessionBar QPushButton#disconnect:pressed { background: #ffb9be; }
-#sessionBar QPushButton#cancel { background: #e2e8f1; }
-#sessionBar QPushButton#cancel:hover { background: #d1dbe8; }
-#sessionBar QPushButton#confirm { background: #1665da; color: white; }
-#sessionBar QPushButton#confirm:hover { background: #0d53bc; }
-#sessionBar QToolTip { background: #ffffff; color: #1e293b; border: 1px solid #d4dce8; }
-"""
+#sessionBar QPushButton#disconnect { background: $danger_bg; }
+#sessionBar QPushButton#disconnect:hover { background: $danger_hover; }
+#sessionBar QPushButton#disconnect:pressed { background: $danger_hover; }
+#sessionBar QPushButton#cancel { background: $control; }
+#sessionBar QPushButton#cancel:hover { background: $hover; }
+#sessionBar QPushButton#confirm { background: #0066d6; color: white; }
+#sessionBar QPushButton#confirm:hover { background: #0053b0; }
+#sessionBar QToolTip { background: $panel; color: $ink; border: 1px solid $border; }
+""")
 
 
 class SessionToolbar(QFrame):
@@ -81,7 +84,8 @@ class SessionToolbar(QFrame):
         self.setAttribute(Qt.WA_QuitOnClose, False)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setObjectName("sessionBar")
-        self.setStyleSheet(BAR_STYLE)
+        self.light = owner is None or owner.property("light") is not False
+        self.monitor_allowed = security(getattr(owner, "data", {}))["monitor"]
         self.stats = ""
         self.overlay = None
         self.showing_info = False
@@ -101,7 +105,7 @@ class SessionToolbar(QFrame):
         row.addSpacing(3)
         stream = mode == "Moonlight"
         title = "串流协议" if stream else "性能模式"
-        self.details = f"{title}  {mode}\n{endpoint}" if mode else endpoint
+        self.raw_details = f"{title}  {mode}\n{endpoint}" if mode else endpoint
         status = QVBoxLayout()
         status.setSpacing(0)
         heading = QHBoxLayout()
@@ -112,7 +116,7 @@ class SessionToolbar(QFrame):
         heading.addWidget(label("Moonlight" if stream else "FreeRDP", "protocol"))
         heading.addStretch()
         status.addLayout(heading)
-        self.summary = label("等待统计" if stream else mode or "远程桌面", "summary")
+        self.summary = label("等待统计" if stream and self.monitor_allowed else mode or "远程桌面", "summary")
         self.summary.setFixedWidth(114)
         status.addWidget(self.summary)
         row.addLayout(status)
@@ -120,7 +124,7 @@ class SessionToolbar(QFrame):
 
         def control(title, glyph, callback):
             item = QPushButton()
-            item.setIcon(session_icon(glyph))
+            item.setProperty("glyph", glyph)
             item.setIconSize(QSize(21, 21))
             item.setFixedSize(34, 34)
             item.setFocusPolicy(Qt.NoFocus)
@@ -148,7 +152,12 @@ class SessionToolbar(QFrame):
         sound.addWidget(self.volume[1])
         sound.addWidget(self.level)
         sound.addWidget(self.volume[2])
+        self.sound_group = group
+        self.audio_allowed = True
         row.addWidget(group)
+        if hasattr(owner, "open_quick"):
+            row.addWidget(control("快捷设置", "settings", owner.open_quick))
+            self.set_audio_allowed(permissions(owner.data)["audio"])
         row.addSpacing(5)
         self.info = control("连接信息", "info", self._toggle_info)
         self.home = control("返回主页", "home", self._confirm_home)
@@ -181,22 +190,11 @@ class SessionToolbar(QFrame):
             item.clicked.connect(callback)
             actions.addWidget(item, 1 if item is self.cancel else 2)
         panel.addLayout(actions)
+        self.apply_theme(self.light)
         self.ensurePolished()
-        self.strip.setFixedWidth(self.strip.sizeHint().width())
         self.strip.move(0, 8)
-        self.panel.setFixedWidth(self.strip.width())
-        self.detail.setFixedWidth(self.strip.width() - 40)
-        # QLabel wraps at word boundaries. Give oversized host/app names break points.
-        metrics = self.detail.fontMetrics()
-        def wrap_name(match):
-            word = match.group()
-            if metrics.horizontalAdvance(word) <= self.detail.width():
-                return word
-            return "\u200b".join(word)
-
-        self.details = re.sub(r"\S+", wrap_name, self.details)
         self.panel.move(0, 70)
-        self._close_panel()
+        self._size_controls()
 
         self.reader = QProcess(self)
         self.reader.setStandardErrorFile(QProcess.nullDevice())
@@ -224,6 +222,31 @@ class SessionToolbar(QFrame):
         self.dismiss.timeout.connect(self._collapse)
         self.poll.start(100)
 
+    def apply_theme(self, light):
+        self.light = light
+        self.theme = colors(light)
+        self.setStyleSheet(BAR_STYLE.substitute(self.theme))
+        for item in self.findChildren(QPushButton):
+            glyph = item.property("glyph")
+            if glyph:
+                item.setIcon(session_icon(glyph, light))
+        self.update()
+
+    def _size_controls(self):
+        self.strip.setFixedWidth(self.strip.sizeHint().width())
+        self.panel.setFixedWidth(self.strip.width())
+        self.detail.setFixedWidth(self.strip.width() - 40)
+        metrics = self.detail.fontMetrics()
+
+        def wrap_name(match):
+            word = match.group()
+            if metrics.horizontalAdvance(word) <= self.detail.width():
+                return word
+            return "\u200b".join(word)
+
+        self.details = re.sub(r"\S+", wrap_name, self.raw_details)
+        self._close_panel()
+
     def _fit(self):
         bottom = self.strip.geometry().bottom() + 1
         if not self.panel.isHidden():
@@ -241,24 +264,43 @@ class SessionToolbar(QFrame):
 
     def paintEvent(self, event):
         with QPainter(self) as p:
+            # X11 without a compositor displays unpainted mask pixels as black.
+            p.setClipRegion(self.mask())
+            p.fillRect(self.rect(), QColor(self.theme["border"]))
             p.setRenderHint(QPainter.Antialiasing)
             for surface, radius in ((self.strip, 28), (self.panel, 19)):
                 if surface.isHidden():
                     continue
                 rect = QRectF(surface.geometry()).adjusted(.5, .5, -.5, -.5)
                 fill = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-                fill.setColorAt(0, QColor("#ffffff"))
-                fill.setColorAt(1, QColor("#edf2fa"))
+                fill.setColorAt(0, QColor(self.theme["panel"]))
+                fill.setColorAt(1, QColor(self.theme["base"]))
                 p.setBrush(fill)
-                p.setPen(QColor("#bdcbde"))
+                p.setPen(QColor(self.theme["border"]))
                 p.drawRoundedRect(rect, radius, radius)
                 p.setBrush(Qt.NoBrush)
-                p.setPen(QColor("#ffffff"))
+                p.setPen(QColor(self.theme["panel"]))
                 p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), radius-1, radius-1)
 
-    def show_stats(self, fps, rtt, decoder, visible):
+    def set_monitor_allowed(self, enabled):
+        self.monitor_allowed = enabled
+        if not enabled and self.stats:
+            self.stats = ""
+            self.summary.setText("Moonlight")
+            if self.overlay:
+                self.overlay.hide()
+            if self.showing_info:
+                self.detail.setText(self.details)
+                self._fit()
+
+    def show_stats(self, fps, rtt, decoder, visible, micros=None, replaced=0, kbps=0):
+        if not self.monitor_allowed:
+            return
         delay = "—" if rtt < 0 else f"{rtt} ms"
         self.stats = f"{fps} FPS    RTT {delay}    {decoder}"
+        if micros is not None:
+            duration = "—" if micros < 0 else f"{micros / 1000:.2f} ms"
+            self.stats += f"\n解码 {duration}    视频 {kbps / 1000:.2f} Mbps    替换 {replaced} 帧"
         self.summary.setText(f"{fps} FPS  ·  {delay}")
         if self.showing_info:
             self.detail.setText(self.details + "\n" + self.stats)
@@ -270,7 +312,7 @@ class SessionToolbar(QFrame):
         if self.overlay is None:
             self.overlay = QLabel(self, self.windowFlags() | Qt.WindowTransparentForInput)
             self.overlay.setAttribute(Qt.WA_ShowWithoutActivating)
-            self.overlay.setStyleSheet("background: #f3f6fb; color: #1c3047; padding: 8px 12px; font-size: 13px;")
+            self.overlay.setObjectName("stats")
         self.overlay.setText(self.stats)
         self.overlay.adjustSize()
         self.overlay.move(self.screen().geometry().topLeft())
@@ -344,7 +386,20 @@ class SessionToolbar(QFrame):
         self.panel.show()
         self._fit()
 
+    def set_audio_allowed(self, allowed):
+        if self.audio_allowed == allowed:
+            return
+        self.audio_allowed = allowed
+        self.sound_group.setVisible(allowed)
+        if hasattr(self, "panel"):
+            self._size_controls()
+        if not allowed and hasattr(self, "mixer"):
+            self.mixer.kill()
+            self.reader.kill()
+
     def _refresh_volume(self):
+        if not self.audio_allowed:
+            return
         if self.reader.state() != QProcess.NotRunning or self.mixer.state() != QProcess.NotRunning:
             return
         if os.access("/usr/bin/wpctl", os.X_OK):
@@ -379,12 +434,16 @@ class SessionToolbar(QFrame):
             self._query("/usr/bin/pactl", "get-sink-mute", "@DEFAULT_SINK@")
             return
         muted = "[MUTED]" in text or "Mute: yes" in text
-        self.volume[1].setIcon(session_icon("muted" if muted else "sound"))
+        glyph = "muted" if muted else "sound"
+        self.volume[1].setProperty("glyph", glyph)
+        self.volume[1].setIcon(session_icon(glyph, self.light))
         title = "取消静音" if muted else "静音"
         self.volume[1].setToolTip(title)
         self.volume[1].setAccessibleName(title)
 
     def _adjust(self, action):
+        if not self.audio_allowed:
+            return
         command = volume_command(action)
         if not command:
             self._message("本机缺少音量工具，请安装 wpctl 或 pactl。")

@@ -1,4 +1,4 @@
-"""Administrator-only controls for existing NetworkManager profiles and X11 modes."""
+"""Local device controls and remote desktop preferences."""
 import re
 from shutil import which
 
@@ -96,13 +96,13 @@ class PerformanceDialog(QDialog):
         self.accept()
 
 
-def networks(output):
+def networks(output, wifi=True):
     for line in output.splitlines():
         parts = line.split(":", 3)
         if len(parts) != 4:
             continue
         uid, kind, active, name = parts
-        if kind not in {"802-3-ethernet", "802-11-wireless", "ethernet", "wifi"}:
+        if kind not in {"802-3-ethernet", "ethernet"} and not (wifi and kind in {"802-11-wireless", "wifi"}):
             continue
         if not re.fullmatch(r"[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}", uid):
             continue
@@ -141,6 +141,75 @@ def modes(output):
 def display_args(mode):
     screen, size, rate = mode
     return ["--output", screen, "--mode", size, "--rate", rate]
+
+
+class Controls(QWidget):
+    """Serialize device commands within one form and cancel them on dismissal."""
+
+    def __init__(self, title):
+        super().__init__()
+        self.process = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        layout.addWidget(label(title, "section"))
+        self.body = QWidget()
+        self.form = QFormLayout(self.body)
+        self.form.setContentsMargins(0, 0, 0, 0)
+        self.form.setVerticalSpacing(10)
+        self.form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self.note = label("", "muted")
+        self.note.setWordWrap(True)
+        layout.addWidget(self.body)
+        layout.addWidget(self.note)
+
+    def actions(self, *items):
+        row = QHBoxLayout()
+        for item in items:
+            row.addWidget(item)
+        self.form.addRow(row)
+
+    def run(self, program, args, callback=None, timeout=6000, data=None):
+        if self.process is not None:
+            return
+        self.body.setEnabled(False)
+        self.note.setText("正在处理…")
+        proc = self.process = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("LC_ALL", "C.UTF-8")
+        proc.setProcessEnvironment(env)
+        proc.setStandardErrorFile(QProcess.nullDevice())
+        timer = QTimer(proc)
+        timer.setSingleShot(True)
+        timer.timeout.connect(proc.kill)
+
+        def complete(ok):
+            if self.process is not proc:
+                return
+            timer.stop()
+            self.process = None
+            self.body.setEnabled(True)
+            result = bytes(proc.readAllStandardOutput()).decode(errors="replace")
+            proc.deleteLater()
+            self.note.setText("已完成" if ok else f"{program} 操作失败，请检查设备、服务和权限。")
+            if callback:
+                callback(ok, result)
+
+        proc.finished.connect(lambda code, status: complete(code == 0 and status == QProcess.NormalExit))
+        proc.errorOccurred.connect(lambda error: complete(False) if error == QProcess.FailedToStart else None)
+        timer.start(timeout)
+        proc.start(program, args)
+        if self.process is proc:
+            if data:
+                proc.write(data)
+            proc.closeWriteChannel()
+
+    def stop(self):
+        proc, self.process = self.process, None
+        if proc is not None:
+            proc.kill()
+            proc.waitForFinished(1000)
+            proc.deleteLater()
 
 
 class SettingRow(QWidget):
@@ -224,10 +293,10 @@ class SettingRow(QWidget):
 class NetworkRow(SettingRow):
     hint = "切换已有连接可能中断远程管理。"
 
-    def __init__(self):
-        super().__init__("网络", "激活连接", "nmcli",
+    def __init__(self, wifi=True):
+        super().__init__("已保存的连接", "激活连接", "nmcli",
                          ["-t", "-e", "yes", "-f", "UUID,TYPE,ACTIVE,NAME", "connection", "show"],
-                         networks)
+                         lambda output: networks(output, wifi))
 
     def change(self):
         uid = self.combo.currentData()
@@ -265,7 +334,10 @@ class DisplayRow(SettingRow):
         if mode == old:
             self.note.setText("已是当前显示模式。")
             return
-        self.previous = old
+        self.preview(display_args(mode), display_args(old))
+
+    def preview(self, args, restore):
+        self.previous = restore
 
         def applied(ok, _):
             if not ok:
@@ -277,7 +349,7 @@ class DisplayRow(SettingRow):
             self.note.setText("请在 15 秒内确认，否则自动恢复。")
             self.confirm.start(15000)
 
-        self.run(display_args(mode), applied)
+        self.run(args, applied)
 
     def restore(self):
         self.confirm.stop()
@@ -287,11 +359,11 @@ class DisplayRow(SettingRow):
             self.previous = None
             self.refresh("已恢复原显示模式。" if ok else "恢复失败，请检查显示器并刷新。")
 
-        self.run(display_args(self.previous), restored)
+        self.run(self.previous, restored)
 
     def stop(self):
         self.confirm.stop()
         super().stop()
         if self.previous:
-            QProcess.startDetached(self.command, display_args(self.previous))
+            QProcess.startDetached(self.command, self.previous)
             self.previous = None

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from moonlight_host import HostProbe
+from quick_panel import QuickButton
 from visual import Card, Clock, EmptyArt, button, label
 
 
@@ -82,6 +83,8 @@ class Home(QWidget):
         self.action = button("取消", self.cancelRequested.emit)
         self.action.hide()
         footer.addWidget(self.action)
+        self.quick = QuickButton()
+        footer.addWidget(self.quick)
         self.note.setFixedHeight(50)
         root.addLayout(footer)
 

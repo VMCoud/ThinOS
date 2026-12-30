@@ -31,6 +31,7 @@ RuntimeDirectoryMode=0750
 UMask=0077
 ExecStartPre={ROOT}/thinosd -state {STATE} -init
 ExecStartPre=/usr/bin/install -m 0640 {STATE}/viewer.token {VIEWER}
+ExecStartPre=/usr/bin/install -m 0640 {STATE}/seat.token /run/thinos/seat.token
 ExecStart={ROOT}/thinosd -state {STATE} -web {ROOT}/web/dist
 Restart=always
 RestartSec=3
@@ -52,7 +53,56 @@ ExecStart=
 ExecStart=-/sbin/agetty --autologin {PANEL} --noclear %I $TERM
 RestartSec=6s
 """
+POLICY_SOCKET = Path("/etc/systemd/system/thinos-policy.socket")
+POLICY_SERVICE = POLICY_SOCKET.with_name("thinos-policy@.service")
+POLICY_RULE = Path("/etc/polkit-1/rules.d/10-thinos-storage.rules")
+UPDATE_PATH = Path("/etc/systemd/system/thinos-update.path")
+UPDATE_UNIT = UPDATE_PATH.with_suffix(".service")
 FILES = {
+    UPDATE_PATH: """[Path]
+PathExists=/var/lib/thinos/upgrade.ready
+
+[Install]
+WantedBy=multi-user.target
+""",
+    UPDATE_UNIT: """[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/ThinOS-linux/deploy/update.py kiosk
+TimeoutStartSec=240
+""",
+    POLICY_SOCKET: """[Socket]
+ListenStream=/run/thinos-policy.sock
+SocketUser=polkitd
+SocketMode=0600
+Accept=yes
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+""",
+    POLICY_SERVICE: f"""[Service]
+User={SERVER}
+ExecStart=/usr/bin/python3 -I {ROOT}/deploy/device-policy.py serve
+StandardInput=socket
+StandardOutput=socket
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RuntimeMaxSec=3
+""",
+    POLICY_RULE: """polkit.addRule(function(action, subject) {
+    if (subject.user !== "thinos-seat" ||
+        action.id.indexOf("org.freedesktop.udisks2.filesystem-mount") !== 0) return;
+    var bus = action.lookup("drive.removable.bus");
+    if (bus && bus !== "usb") return;
+    try {
+        var result = polkit.spawn(["/usr/bin/python3", "-I", "/opt/ThinOS-linux/deploy/device-policy.py", "check"]);
+        if (result.trim() === "allow") return;
+    } catch (error) {}
+    return polkit.Result.NO;
+});
+""",
     UNIT: SERVICE,
     XORG: """Section "ServerFlags"
     Option "DontVTSwitch" "true"
@@ -92,6 +142,10 @@ def configure(enable):
             sys.exit(f"Conflicting file: {path}")
     if not enable:
         GETTY.unlink(missing_ok=True)
+        if UPDATE_PATH in FILES and UPDATE_PATH.exists():
+            subprocess.run(["systemctl", "disable", "--now", UPDATE_PATH.name], check=True)
+        if POLICY_SOCKET in FILES and POLICY_SOCKET.exists():
+            subprocess.run(["systemctl", "disable", "--now", POLICY_SOCKET.name], check=True)
         if UNIT.exists():
             subprocess.run(["systemctl", "disable", UNIT.name], check=True)
         for path in FILES:
@@ -123,7 +177,12 @@ def configure(enable):
             with path.open("x") as handle:
                 handle.write(content)
             path.chmod(0o644)
-    subprocess.run(["systemctl", "enable", UNIT.name, "getty@tty1.service"], check=True)
+    units = [UNIT.name, "getty@tty1.service"]
+    if UPDATE_PATH in FILES:
+        units.append(UPDATE_PATH.name)
+    if POLICY_SOCKET in FILES:
+        units.append(POLICY_SOCKET.name)
+    subprocess.run(["systemctl", "enable", *units], check=True)
     GETTY.parent.mkdir(parents=True, exist_ok=True)
     if not GETTY.exists():
         with GETTY.open("x") as handle:

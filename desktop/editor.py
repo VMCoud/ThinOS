@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from config_api import DELAYS, check
 from device import DevicePanel
+from redirection import RedirectDialog
 from moonlight_pair import StreamDialog
 from moonlight_settings import defaults
 from visual import button, icon, label
@@ -196,6 +197,10 @@ class Editor(QWidget):
             self.rdp_widgets.append(box)
             self.fields[field] = box
         options.addStretch()
+        redirect = button("外设重定向", self.show_redirect)
+        self.rdp_widgets.append(redirect)
+        options.addWidget(redirect)
+        self.redirect_panel = None
         form.addLayout(options, 4, 0, 1, 4)
         self.stack.addWidget(form_panel)
         empty = label("点击「添加桌面」创建第一条连接。", "muted")
@@ -259,6 +264,19 @@ class Editor(QWidget):
         self.draft["profiles"][row] = previous | common
         self.select(row)
 
+    def show_redirect(self):
+        row = self.items.currentRow()
+        if row < 0 or self.redirect_panel:
+            return
+        profile = self.draft["profiles"][row]
+        dialog = self.redirect_panel = RedirectDialog(self, profile, self.draft)
+        dialog.finished.connect(self.redirect_closed)
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.open()
+
+    def redirect_closed(self):
+        self.redirect_panel = None
+
     def show_stream(self):
         row = self.items.currentRow()
         if row < 0 or self.stream_panel:
@@ -280,7 +298,7 @@ class Editor(QWidget):
     def show_device(self):
         if self.device_panel or not self.isVisible():
             return
-        panel = DevicePanel(self)
+        panel = DevicePanel(self, draft=self.draft)
         self.device_panel = panel
         panel.finished.connect(lambda: setattr(self, "device_panel", None))
         panel.finished.connect(panel.deleteLater)
@@ -289,6 +307,7 @@ class Editor(QWidget):
     def load(self, data):
         self.other_protocol = {}
         self.draft = deepcopy(data)
+        self.placeholder = None
         self.conflict = False
         self.reload.hide()
         self.loading = True
@@ -378,6 +397,10 @@ class Editor(QWidget):
         item.update(id=uuid4().hex, name=(item["name"] or "未命名桌面")[:29] + " 副本")
         self.insert_profile(item)
 
+    def add_placeholder(self):
+        self.add()
+        self.placeholder = deepcopy(self.draft["profiles"][0])
+
     def add(self):
         self.insert_profile(dict(id=uuid4().hex, name="", host="", port=3389, username="",
                                  domain="", audio=True, clipboard=False))
@@ -446,6 +469,7 @@ class Editor(QWidget):
             self.draft["delay"] = self.delay.itemData(index)
 
     def set_busy(self, busy, message):
+        self.device_button.setEnabled(not busy)
         self.content.setEnabled(not busy)
         self.save_button.setEnabled(not busy and not self.conflict)
         self.reload.setEnabled(not busy)
@@ -463,9 +487,13 @@ class Editor(QWidget):
     def save(self):
         if self.conflict:
             return
+        draft = deepcopy(self.draft)
+        if (("devicePolicy" in draft or "securityPolicy" in draft) and self.placeholder and not draft["defaultId"]
+                and draft["profiles"] == [self.placeholder]):
+            draft["profiles"].clear()
         try:
-            check(self.draft)
+            check(draft)
         except ValueError as exc:
             self.message.setText(str(exc))
             return
-        self.saveRequested.emit(deepcopy(self.draft))
+        self.saveRequested.emit(draft)

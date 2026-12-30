@@ -1,0 +1,73 @@
+.fleet { display: grid; grid-template-columns: 216px minmax(0,1fr); min-height: 100dvh; background: color-mix(in srgb, var(--base) 76%, transparent) }
+.fleet aside { padding: 30px 16px; border-right: 1px solid var(--rule); display: flex; flex-direction: column; gap: 28px }
+.fleet .brand { padding-left: 14px }
+.fleet aside button { width: 100%; color: var(--muted); background: transparent; justify-content: flex-start; gap: 14px; margin-bottom: 5px }
+.fleet aside button:hover, .fleet aside button.active { background: var(--hover); color: var(--text) }
+.fleet aside button.active {
+  color: white;
+  background: #0066d6;
+  box-shadow: 0 2px 6px #0066d629, inset 0 1px #ffffff24;
+}
+.fleet aside button:not(.active) svg { color: var(--accent) }
+.fleet aside small { padding-left: 14px; margin-top: auto }
+.fleet aside { min-width: 0 }
+.fleet .heading .theme-toggle { padding: 0; width: 42px }
+.fleet main { min-width: 0; width: 100%; max-width: 1620px; margin: 0 auto; padding: clamp(18px,3vw,48px) }
+.fleet section.panel, .fleet .startup { padding: 22px; min-width: 0; margin: 20px 0 0; align-self: start; width: auto }
+.fleet .fleet-row, .fleet-line { display: flex; align-items: center; flex-wrap: wrap; gap: 12px }
+.fleet .fleet-row > div:first-child, .fleet .fleet-row h2, .fleet-line span { flex: 1; overflow-wrap: anywhere }
+.fleet .fleet-row > input, .fleet .fleet-row > select { width: auto; max-width: 100%; flex: 1 1 120px }
+.fleet .fleet-row > input[placeholder] { flex: 3 1 220px }
+.fleet .heading { margin-bottom: 24px }
+.fleet small, .fleet section > p { display: block; color: var(--muted); overflow-wrap: anywhere }
+.fleet section > p { margin: 16px 0 }
+.fleet section > h2, .fleet section > .fleet-row, .fleet section > input { margin-bottom: 16px }
+.fleet-line { padding: 14px 0; border-top: 1px solid var(--rule) }
+.fleet progress { accent-color: var(--success); max-width: 42% }
+.fleet .metrics, .fleet-grid { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 16px }
+.fleet-grid { grid-template-columns: repeat(2,minmax(0,1fr)); overflow-wrap: anywhere }
+.fleet section > .fleet-grid { margin: 20px 0 }
+.fleet .metrics button { padding: clamp(12px, 1.4vw, 22px); display: grid; justify-content: start; text-align: left }
+.fleet .metrics button:hover { border-color: var(--blue) }
+.fleet strong { font-size: 32px; font-weight: 600; font-variant-numeric: tabular-nums }
+.fleet .metrics button:nth-child(2), .fleet [data-state="done"], .fleet [data-state="在线"] { color: var(--success) }
+.fleet b { color: var(--accent); font-weight: 500 }
+.fleet [data-state="failed"], .fleet [data-state="conflict"], .fleet [data-state="离线"] { color: var(--error) }
+.fleet .scroll { overflow-x: auto; border-radius: 11px }
+.fleet table { width: 100%; border-collapse: collapse; white-space: nowrap; font-size: 14px }
+.fleet th, .fleet td { text-align: left; padding: 14px 12px; border-bottom: 1px solid var(--rule) }
+.fleet th { color: var(--muted); font-size: 13px; font-weight: 500; background: var(--field) }
+.fleet tbody tr:hover { background: var(--hover) }
+.fleet td button { min-height: 32px; padding: 0 12px }
+.fleet input[type="checkbox"]:not(.switch) { width: 17px; height: 17px; margin-right: 10px; vertical-align: middle; accent-color: var(--blue) }
+.fleet code, .fleet pre { display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--accent); font: 14px/1.8 monospace }
+.fleet section > form { max-width: 420px; display: grid; gap: 16px; margin-top: 28px }
+.fleet .feedback { background: var(--control); margin-bottom: 16px }
+@media (max-width: 980px) {
+  .fleet { display: block }
+  .fleet aside { padding: 14px; gap: 10px; display: grid; grid-template-columns: 1fr auto }
+  .fleet nav { grid-row: 2; grid-column: 1/-1; display: flex; overflow-x: auto }
+  .fleet aside button { width: auto; white-space: nowrap; margin-bottom: 0 }
+  .fleet aside small { grid-column: 1; grid-row: 3; margin: 0 }
+  .fleet aside > button { grid-column: 2; grid-row: 1 }
+  .fleet nav { gap: 5px; padding: 5px; scroll-padding-inline: 5px }
+  .fleet nav button { flex: none; padding-inline: 12px; gap: 7px }
+  .fleet .metrics { grid-template-columns: repeat(auto-fit,minmax(112px,1fr)) }
+  .fleet-grid { grid-template-columns: minmax(0,1fr) }
+}
+
+.fleet .remote { border-block: 1px solid var(--rule); padding: 20px 0; margin: 20px 0 }
+.fleet .remote fieldset { border: 0; min-width: 0; padding: 0; margin: 0 }
+.fleet .remote .fleet-row, .fleet .remote h3 { margin: 14px 0 }
+.fleet .remote p { overflow-wrap: anywhere; color: var(--muted) }
+.fleet .remote select { min-width: 0 }
+.fleet section form label > :is(input:not([type=checkbox]),select) { margin-top: 8px; width: 100% }
+.fleet section svg[role=img] { width: 100%; margin: 16px 0; overflow: visible }
+.fleet nav { min-width: 0 }
+.fleet .metrics + button { margin-top: 18px }
+
+@media (max-width: 520px) {
+  .fleet .heading > div:first-child { flex-basis: 100% }
+  .fleet section.panel { padding: 16px }
+  .fleet .feedback { white-space: normal; overflow-wrap: anywhere }
+}

@@ -15,8 +15,13 @@ from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLa
 from config_api import ConfigAPI, endpoint, valid_token
 from editor import Editor, Prompt
 from home import Home
+from device_policy import security, viewer_policy
+from quick_panel import QuickPanel
+from remote_control import RemoteControl
+from redirection import grants
+from session_toolbar import SessionToolbar
 from moonlight import MoonlightSession
-from visual import Brand, LIGHT_STYLE, STYLE, background, button, font, label
+from visual import Brand, apply_style, background, button, icon, label, set_theme
 
 IDLE_SECONDS = 120
 ORIGIN = "http://127.0.0.1:8765"
@@ -35,6 +40,7 @@ class Launcher(QWidget):
         self.session = session_factory(self)
         self.stream = MoonlightSession(self)
         self.active_session = self.session
+        self.rdp_grants = {}
         for handler in (self.session, self.stream):
             handler.status.connect(self.session_status)
             handler.finished.connect(self.session_finished)
@@ -56,13 +62,17 @@ class Launcher(QWidget):
         self.service = label("正在同步…", "muted")
         header.addWidget(self.service)
         header.addSpacing(15)
-        self.theme_button = button("浅色模式", self.toggle_theme)
+        self.setProperty("light", True)
+        self.theme_button = button("深色模式", self.toggle_theme, glyph="moon")
         header.addWidget(self.theme_button)
         self.unlock_button = button("管理员", self.unlock, glyph="lock")
         header.addWidget(self.unlock_button)
         self.root.addLayout(header)
         self.stack = QStackedWidget()
         self.home = Home()
+        self.quick_panel = None
+        self.home.quick.clicked.connect(self.open_quick)
+        self.home.quick.setEnabled(False)
         self.stack.addWidget(self.home)
         self.root.addWidget(self.stack, 1)
         self.home.openRequested.connect(self.connect_profile)
@@ -78,10 +88,48 @@ class Launcher(QWidget):
         QApplication.instance().installEventFilter(self)
         self.poll()
 
+    def open_quick(self):
+        if self.quick_panel:
+            current = self.quick_panel.center or self.quick_panel
+            current.raise_()
+            current.activateWindow()
+            return
+        if self.editor or self.data is None:
+            return
+        self.cancel_countdown()
+        # Openbox raises a transient dialog's full-screen parent with it.
+        panel = self.quick_panel = QuickPanel(None if self.busy else self, viewer_policy(self.data))
+
+        panel.finished.connect(self.quick_closed)
+        panel.finished.connect(panel.deleteLater)
+        panel.open()
+        bounds = self.screen().availableGeometry()
+        panel.move(bounds.right() - panel.width() - 24, max(bounds.top(), bounds.bottom() - panel.height() - 24))
+
+    def quick_closed(self):
+        self.quick_panel = None
+        self.home.quick.refresh()
+
+    def update_policy(self):
+        current = viewer_policy(self.data)
+        if self.quick_panel and self.quick_panel.permissions != current:
+            self.quick_panel.reject()
+        quick = self.home.quick
+        quick.setEnabled(self.data is not None)
+        quick.allowed = current["audio"]
+        quick.sound = ""
+        quick.refresh()
+        for bar in self.findChildren(SessionToolbar):
+            bar.set_audio_allowed(current["audio"])
+            bar.set_monitor_allowed(current["security"]["monitor"])
+
     def toggle_theme(self):
         light = not self.property("light")
         self.setProperty("light", light)
-        self.setStyleSheet(LIGHT_STYLE if light else STYLE)
+        set_theme(QApplication.instance(), light)
+        for bar in self.findChildren(SessionToolbar):
+            bar.apply_theme(light)
+        self.theme_button.setIcon(icon("moon" if light else "sun"))
         self.theme_button.setText("深色模式" if light else "浅色模式")
         self.update()
 
@@ -91,8 +139,7 @@ class Launcher(QWidget):
         self.root.setContentsMargins(margin, min(40, self.height()//30), margin, 20)
 
     def paintEvent(self, event):
-        horizon = 0 if self.editor else self.home.clock.mapTo(self, self.home.clock.rect().bottomLeft()).y() - 18
-        key = (self.size(), self.devicePixelRatioF(), max(horizon, 0), bool(self.property("light")))
+        key = (self.size(), self.devicePixelRatioF(), self.editor is None, bool(self.property("light")))
         if key != self.backdrop_key:
             self.backdrop_key = key
             self.backdrop = background(*key)
@@ -124,6 +171,11 @@ class Launcher(QWidget):
         if not self.windowed:
             event.ignore()
             return
+        if self.quick_panel:
+            self.quick_panel.reject()
+        if self.editor and self.editor.device_panel:
+            self.editor.device_panel.reject()
+        self.home.quick.reader.kill()
         QApplication.instance().removeEventFilter(self)
         self.poll_timer.stop()
         self.timer.stop()
@@ -184,9 +236,15 @@ class Launcher(QWidget):
         if self.password_box and self.destination not in data["profiles"]:
             self.password_box.reject()
             self.home.message("桌面配置已更改，请重新选择。")
+        if self.busy and self.active_session is self.session and self.rdp_grants:
+            profile = next((p for p in data["profiles"] if p["id"] == self.rdp_id
+                            and "moonlight" not in p), None)
+            if not profile or not self.rdp_grants.items() <= grants(profile, security(data)).items():
+                self.cancel()
         if self.busy and self.stream.profile and self.stream.profile not in data["profiles"]:
             self.cancel()
         self.data = data
+        self.update_policy()
         if self.editor:
             self.editor.stale()
         else:
@@ -261,7 +319,7 @@ class Launcher(QWidget):
                 self.unlock_button.hide()
                 self.editor.load(data)
                 if not data["profiles"]:
-                    self.editor.add()
+                    self.editor.add_placeholder()
                 self.tick()
                 self.update()
 
@@ -313,6 +371,8 @@ class Launcher(QWidget):
         self.admin = None
         self.api.cancel()
         editor, self.editor = self.editor, None
+        if editor.redirect_panel:
+            editor.redirect_panel.reject()
         if editor.stream_panel:
             editor.stream_panel.reject()
         if editor.device_panel:
@@ -323,6 +383,7 @@ class Launcher(QWidget):
         self.stack.removeWidget(editor)
         editor.deleteLater()
         self.unlock_button.show()
+        self.update_policy()
         self.home.configure(self.data)
         self.home.message(message)
         self.update()
@@ -352,6 +413,9 @@ class Launcher(QWidget):
             box.accept()
             self.begin_connection("正在连接…")
             try:
+                self.session.security = security(self.data)
+                self.rdp_id = profile["id"]
+                self.rdp_grants = grants(profile, self.session.security)
                 self.session.start(dict(profile), secret)
             except (ValueError, RuntimeError, OSError):
                 self.session_finished("无法启动远程桌面，请检查配置和客户端。")
@@ -376,6 +440,9 @@ class Launcher(QWidget):
             self.home.message(text, "断开连接")
 
     def session_finished(self, text):
+        self.rdp_grants = {}
+        if self.quick_panel:
+            self.quick_panel.reject()
         self.busy = self.stopping = False
         self.home.set_busy(False)
         self.unlock_button.setEnabled(True)
@@ -398,10 +465,14 @@ def main():
 
     from session import Session
     app = QApplication([sys.argv[0]])
-    app.setStyle("Fusion")
-    app.setFont(font(15))
-    app.setStyleSheet(STYLE)
+    apply_style(app)
     window = Launcher(viewer, args.url, Session, args.windowed)
+    try:
+        seat = args.viewer_file.with_name("seat.token").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        seat = ""
+    if valid_token(seat):
+        window.remote = RemoteControl(window, seat)
     if args.windowed:
         window.resize(1200, 800)
         window.show()

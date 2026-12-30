@@ -83,6 +83,10 @@ export function validStream(profile) {
     !Object.keys(parseStream(profile).errors).length
 }
 
+export const redirectOptions = {
+  microphone: '重定向麦克风', printer: '重定向打印机', drive: '映射 USB 存储', camera: 'USB 摄像头',
+}
+
 export function parseProfile(form) {
   if (form.moonlight) return parseStream(form)
   const port = String(form.port).trim()
@@ -101,6 +105,14 @@ export function parseProfile(form) {
   if (!validHost(profile.host)) errors.host = '请输入有效的 IPv4 地址或英文主机名'
   if (!/^\d+$/.test(port) || profile.port < 1 || profile.port > 65535) {
     errors.port = '请输入 1–65535 的整数'
+  }
+  if (form.redirect) {
+    const redirect = { usb: form.redirect.usb.trim().toLowerCase() }
+    for (const key of Object.keys(redirectOptions)) redirect[key] = form.redirect[key] === true
+    if (redirect.usb && !/^[0-9a-f]{4}:[0-9a-f]{4}$/.test(redirect.usb)) {
+      errors.usb = '请输入四位十六进制厂商号和产品号，以冒号分隔'
+    }
+    if (Object.values(redirect).some(Boolean)) profile.redirect = redirect
   }
   if (!validText(profile.username, 128)) {
     errors.username = '请输入 1–128 个字符，不含控制字符'

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit
 
 from config_api import check, endpoint
 from main import Launcher
-from visual import STYLE, font
+from visual import apply_style
 
 
 def fixture(n=3, auto=False, delay=5):
@@ -106,9 +106,7 @@ def application():
     if not QFontDatabase.families() and sys.platform == "win32":
         for name in ("msyh.ttc", "msyhbd.ttc", "segoeui.ttf", "segoeuil.ttf", "segoeuib.ttf"):
             QFontDatabase.addApplicationFont(str(Path(os.environ["WINDIR"]) / "Fonts" / name))
-    app.setStyle("Fusion")
-    app.setFont(font(15))
-    app.setStyleSheet(STYLE)
+    apply_style(app)
     return app
 
 
@@ -183,18 +181,142 @@ class LauncherTests(unittest.TestCase):
         home.configure(changed)
         self.assertEqual(home.cards[0].profile["name"], "更新")
 
+    def test_revoke_only_active_rdp_channels(self):
+        from device_policy import SECURITY
+        from redirection import EMPTY
+        data = fixture()
+        data["securityPolicy"] = SECURITY | {"printer": True}
+        data["profiles"][0]["redirect"] = EMPTY | {"printer": True}
+        w = self.show(data)
+        w.connect_profile(w.data["profiles"][0])
+        w.password_box.field.setText("test-only")
+        w.password_box.go.click()
+        updated = copy.deepcopy(w.data)
+        updated["securityPolicy"]["clipboard"] = False
+        w.sync(updated)
+        self.assertEqual(w.session.stops, 0)
+        restricted = copy.deepcopy(updated)
+        restricted["profiles"][0].pop("redirect")
+        w.sync(restricted)
+        self.assertEqual(w.session.stops, 1)
+
+    def test_security_draft_and_redirect_lock(self):
+        w = self.show()
+        e = self.unlock()
+        e.device_button.click()
+        e.device_panel.security.boxes["printer"].setChecked(True)
+        e.device_panel.reject()
+        self.assertNotIn("securityPolicy", w.data)
+        e.show_redirect()
+        dialog = e.redirect_panel
+        dialog.boxes["printer"].setChecked(True)
+        dialog.usb.setText("auto")
+        dialog.commit()
+        self.assertTrue(dialog.isVisible())
+        dialog.usb.clear()
+        dialog.commit()
+        e.save_button.click()
+        self.wait_for(lambda: w.data["revision"] == 2)
+        self.assertTrue(w.data["profiles"][0]["redirect"]["printer"])
+        e.show_redirect()
+        w.lock()
+        self.assertIsNone(self.app.activeModalWidget())
+        w.connect_profile(w.data["profiles"][0])
+        w.password_box.field.setText("test-only")
+        w.password_box.go.click()
+        self.assertTrue(w.session.security["printer"])
+        updated = copy.deepcopy(w.data)
+        updated["securityPolicy"]["printer"] = False
+        w.sync(updated)
+        self.assertEqual(w.session.stops, 1)
+
+    def test_policy_save_before_first_profile(self):
+        w = self.show(fixture(0))
+        e = self.unlock()
+        e.device_button.click()
+        e.device_panel.permissions["audio"].setChecked(False)
+        e.device_panel.reject()
+        e.save_button.click()
+        self.assertTrue(w.api.pending, e.message.text())
+        self.wait_for(lambda: w.data["revision"] == 2)
+        self.assertEqual(w.data["profiles"], [])
+        self.assertFalse(w.data["devicePolicy"]["audio"])
+
+    def test_session_settings_do_not_raise_launcher(self):
+        from PySide6.QtWidgets import QPushButton
+        from session_toolbar import SessionToolbar
+
+        w = self.show()
+        w.showFullScreen()
+        for session in (w.session, w.stream):
+            with self.subTest(session=type(session).__name__):
+                w.active_session = session
+                w.begin_connection("测试会话")
+                bar = SessionToolbar(w, "host")
+                settings = next(b for b in bar.findChildren(QPushButton) if b.accessibleName() == "快捷设置")
+                settings.click()
+                panel = w.quick_panel
+                try:
+                    self.assertTrue(panel.isVisible())
+                    self.assertIsNone(panel.windowHandle().transientParent())
+                    with patch.object(panel, "activateWindow") as activate:
+                        settings.click()
+                        activate.assert_called_once()
+                    self.assertIs(w.quick_panel, panel)
+                    panel.open_center("声音")
+                    self.assertIs(panel.center.parentWidget(), panel)
+                    QTest.keyClick(panel.center, Qt.Key_Escape)
+                    self.assertIsNone(panel.center)
+                    QTest.keyClick(panel, Qt.Key_Escape)
+                    self.assertIsNone(w.quick_panel)
+                    self.assertTrue(w.busy)
+                    self.assertEqual(w.session.stops, 0)
+                finally:
+                    w.session_finished("")
+                    bar.shutdown()
+                    QTest.qWait(10)
+        w.home.quick.click()
+        self.assertIs(w.quick_panel.parentWidget(), w)
+        w.quick_panel.reject()
+
+    def test_policy_draft_and_live_revocation(self):
+        w = self.show()
+        e = self.unlock()
+        e.device_button.click()
+        panel = e.device_panel
+        panel.permissions["audio"].setChecked(False)
+        panel.permissions["display"].setChecked(True)
+        panel.reject()
+        self.assertNotIn("devicePolicy", w.data)
+        w.save(e.draft)
+        self.wait_for(lambda: w.data["revision"] == 2)
+        w.lock()
+        w.home.quick.click()
+        self.assertFalse(w.quick_panel.permissions["audio"])
+        self.assertTrue(w.quick_panel.permissions["display"])
+        updated = copy.deepcopy(w.data)
+        updated["devicePolicy"]["display"] = False
+        w.sync(updated)
+        self.assertIsNone(w.quick_panel)
+
     def test_theme_and_device_access(self):
         from device import DevicePanel
         w = self.show()
         self.assertIsNone(w.findChild(DevicePanel))
-        w.theme_button.click()
-        self.app.processEvents()
         self.assertTrue(w.property("light"))
         self.assertTrue(w.backdrop_key[-1])
+        self.assertEqual(self.app.palette().buttonText().color().name(), "#1d1d1f")
+        self.assertEqual(w.theme_button.text(), "深色模式")
+        w.theme_button.click()
+        self.app.processEvents()
+        self.assertFalse(w.property("light"))
+        self.assertFalse(w.backdrop_key[-1])
+        self.assertEqual(self.app.palette().buttonText().color().name(), "#f5f5f7")
+        self.assertEqual(w.theme_button.text(), "浅色模式")
         e = self.unlock()
         e.fields["name"].setText("保留草稿")
         w.theme_button.click()
-        self.assertFalse(w.property("light"))
+        self.assertTrue(w.property("light"))
         self.assertEqual(e.fields["name"].text(), "保留草稿")
         with patch("device.which", return_value=None):
             e.device_button.click()

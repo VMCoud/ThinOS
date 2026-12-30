@@ -87,7 +87,7 @@ func (s *service) issue(salt string) string {
 	now := time.Now()
 	var oldest string
 	for id, item := range s.auth.sessions {
-		if !now.Before(item.expires) || item.salt != salt {
+		if !now.Before(item.expires) || (s.fleet == "" && item.salt != salt) {
 			delete(s.auth.sessions, id)
 		} else if oldest == "" || item.expires.Before(s.auth.sessions[oldest].expires) {
 			oldest = id
@@ -109,16 +109,28 @@ func bearer(r *http.Request) string {
 	return strings.TrimPrefix(values[0], "Bearer ")
 }
 
-func (s *service) validSession(token string) bool {
+func (s *service) sessionSalt(token string) string {
 	s.auth.mu.Lock()
 	item, ok := s.auth.sessions[token]
 	s.auth.mu.Unlock()
 	if !ok || !time.Now().Before(item.expires) {
+		return ""
+	}
+	return item.salt
+}
+
+func (s *service) validSession(token string) bool {
+	current := s.sessionSalt(token)
+	if current == "" {
 		return false
+	}
+	if s.fleet != "" {
+		_, err := lookup(s.db, current)
+		return err == nil
 	}
 	// A local reset rotates the salt even if the daemon remains running.
 	var salt string
-	return s.db.QueryRow("SELECT salt FROM administrator WHERE id=1").Scan(&salt) == nil && item.salt == salt
+	return s.db.QueryRow("SELECT salt FROM administrator WHERE id=1").Scan(&salt) == nil && current == salt
 }
 
 func (s *service) account(w http.ResponseWriter, r *http.Request) {
@@ -168,8 +180,27 @@ func (s *service) account(w http.ResponseWriter, r *http.Request) {
 		failure(w, 500, "无法读取管理员账号")
 		return
 	}
+	extra := false
+	if s.fleet != "" {
+		if change {
+			p, e := lookup(s.db, s.sessionSalt(token))
+			if e != nil {
+				failure(w, 401, "请重新登录")
+				return
+			}
+			username = p.Name
+		}
+		if username != name {
+			var account, otherSalt string
+			var verifier []byte
+			e := s.db.QueryRow("SELECT name,salt,verifier FROM users WHERE name=?", username).Scan(&account, &otherSalt, &verifier)
+			if e == nil {
+				name, salt, key, extra = account, otherSalt, verifier, true
+			}
+		}
+	}
 	if change {
-		if !s.validSession(token) {
+		if !s.validSession(token) || s.sessionSalt(token) != salt {
 			failure(w, 401, "登录已失效，请重新登录")
 			return
 		}
@@ -199,7 +230,11 @@ func (s *service) account(w http.ResponseWriter, r *http.Request) {
 			failure(w, 400, "新密码必须与当前密码不同")
 			return
 		}
-		if err := s.db.setAdmin(name, next, salt); err != nil {
+		rotate := s.db.setAdmin
+		if extra {
+			rotate = s.rotateUser
+		}
+		if err := rotate(name, next, salt); err != nil {
 			failure(w, 400, "修改失败，请使用至少 8 个字符且不超过 1024 字节的非空白密码")
 			return
 		}

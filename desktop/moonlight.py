@@ -97,10 +97,12 @@ class MoonlightSession(QObject):
         for line in lines:
             if line == b"CONNECTED":
                 self.connected()
-            match = re.fullmatch(rb"STATS (\d{1,5}) (-?\d{1,10}) (VA-API|CPU) ([01])", line)
+            match = re.fullmatch(rb"STATS (\d{1,5}) (-?\d{1,10}) (VA-API|CPU) ([01])"
+                                 rb"(?: (-?\d{1,12}) (\d{1,10}) (\d{1,12}))?", line)
             if match and self.toolbar:
-                fps, rtt, decoder, visible = (part.decode("ascii") for part in match.groups())
-                self.toolbar.show_stats(int(fps), int(rtt), decoder, visible == "1")
+                fps, rtt, decoder, visible, micros, replaced, kbps = match.groups()
+                extra = (int(micros), int(replaced), int(kbps)) if micros else ()
+                self.toolbar.show_stats(int(fps), int(rtt), decoder.decode(), visible == b"1", *extra)
 
     def terminate(self, proc):
         if proc.state() == QProcess.Running:

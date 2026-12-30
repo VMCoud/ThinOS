@@ -13,12 +13,75 @@ import (
 	"unicode/utf8"
 )
 
+type DevicePolicy map[string]bool
+
+func (p *DevicePolicy) UnmarshalJSON(data []byte) error {
+	keys := []string{"wifi", "network", "audio", "microphone", "display", "bluetooth",
+		"input", "shutdown", "reboot", "suspend", "hibernate", "idle"}
+	values, err := decodeSwitches(data, keys)
+	if err == nil {
+		*p = values
+	}
+	return err
+}
+
+func decodeSwitches(data []byte, keys []string) (map[string]bool, error) {
+	fields := make(map[string]any, len(keys))
+	values := make([]bool, len(keys))
+	for i, key := range keys {
+		fields[key] = &values[i]
+	}
+	if err := object(data, fields); err != nil {
+		return nil, err
+	}
+	policy := make(map[string]bool, len(keys))
+	for i, key := range keys {
+		policy[key] = values[i]
+	}
+	return policy, nil
+}
+
+type SecurityPolicy map[string]bool
+
+func (p *SecurityPolicy) UnmarshalJSON(data []byte) error {
+	values, err := decodeSwitches(data, []string{"storage", "usb", "clipboard", "files", "microphone", "camera", "printer", "hardware", "monitor", "peripherals", "preview", "printing"})
+	if err == nil {
+		*p = values
+	}
+	return err
+}
+
+type Redirect struct {
+	Drive      bool   `json:"drive"`
+	Microphone bool   `json:"microphone"`
+	Printer    bool   `json:"printer"`
+	Camera     bool   `json:"camera"`
+	USB        string `json:"usb"`
+}
+
+var usbID = regexp.MustCompile("^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$")
+
+func (r *Redirect) UnmarshalJSON(data []byte) error {
+	if err := object(data, map[string]any{
+		"drive": &r.Drive, "microphone": &r.Microphone, "printer": &r.Printer,
+		"camera": &r.Camera, "usb": &r.USB,
+	}); err != nil {
+		return err
+	}
+	if r.USB != "" && !usbID.MatchString(r.USB) {
+		return errors.New("USB 设备标识无效")
+	}
+	return nil
+}
+
 type Config struct {
-	Revision    int64     `json:"revision"`
-	DefaultID   string    `json:"defaultId"`
-	AutoConnect bool      `json:"autoConnect"`
-	Delay       int       `json:"delay"`
-	Profiles    []Profile `json:"profiles"`
+	SecurityPolicy SecurityPolicy `json:"securityPolicy,omitempty"`
+	DevicePolicy   DevicePolicy   `json:"devicePolicy,omitempty"`
+	Revision       int64          `json:"revision"`
+	DefaultID      string         `json:"defaultId"`
+	AutoConnect    bool           `json:"autoConnect"`
+	Delay          int            `json:"delay"`
+	Profiles       []Profile      `json:"profiles"`
 }
 
 type StreamOptions struct {
@@ -77,8 +140,8 @@ func (p *Profile) decode(raw json.RawMessage) error {
 	if _, ok := keys["moonlight"]; !ok {
 		return object(raw, map[string]any{
 			"id": &p.ID, "name": &p.Name, "host": &p.Host, "port": &p.Port,
-			"username": &p.Username, "domain": &p.Domain, "audio": &p.Audio, "clipboard": &p.Clipboard,
-		})
+			"username": &p.Username, "domain": &p.Domain, "audio": &p.Audio, "clipboard": &p.Clipboard, "redirect": &p.Redirect,
+		}, "redirect")
 	}
 	var options json.RawMessage
 	if err := object(raw, map[string]any{"id": &p.ID, "name": &p.Name, "host": &p.Host, "moonlight": &options}); err != nil {
@@ -95,6 +158,7 @@ func (p *Profile) decode(raw json.RawMessage) error {
 }
 
 type Profile struct {
+	Redirect  *Redirect      `json:"redirect,omitempty"`
 	Moonlight *StreamOptions `json:"moonlight,omitempty"`
 	ID        string         `json:"id"`
 	Name      string         `json:"name"`
@@ -159,7 +223,7 @@ func (p Profile) validate() error {
 
 // Reject missing, null, extra, case-aliased and duplicate fields. Decode the
 // wire object by exact key: encoding/json alone matches struct tags loosely.
-func object(data []byte, fields map[string]any) error {
+func object(data []byte, fields map[string]any, optional ...string) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	t, err := d.Token()
 	if err != nil || t != json.Delim('{') {
@@ -181,6 +245,9 @@ func object(data []byte, fields map[string]any) error {
 		}
 		delete(fields, name)
 	}
+	for _, key := range optional {
+		delete(fields, key)
+	}
 	if _, err = d.Token(); err != nil || len(fields) != 0 {
 		return errors.New("配置缺少必填项")
 	}
@@ -198,8 +265,9 @@ func parseConfig(data []byte) (Config, error) {
 	}
 	if err := object(data, map[string]any{
 		"revision": &c.Revision, "defaultId": &c.DefaultID, "autoConnect": &c.AutoConnect,
-		"delay": &c.Delay, "profiles": &profiles,
-	}); err != nil {
+		"delay": &c.Delay, "profiles": &profiles, "devicePolicy": &c.DevicePolicy,
+		"securityPolicy": &c.SecurityPolicy,
+	}, "devicePolicy", "securityPolicy"); err != nil {
 		return c, err
 	}
 	c.DefaultID = strings.TrimSpace(c.DefaultID)

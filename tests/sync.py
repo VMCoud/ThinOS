@@ -15,8 +15,9 @@ from PySide6.QtWidgets import QApplication
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "desktop"))
 from main import Launcher
+from remote_control import RemoteControl
 from session import Session
-from visual import Card, STYLE, font
+from visual import Card, apply_style, font
 from PySide6.QtGui import QFontDatabase, QTextLayout
 
 
@@ -32,7 +33,7 @@ def wait(check):
 def check_theme(page, surface, mode):
     panel = page.locator(surface)
     panel.wait_for()
-    expected = "rgb(255, 255, 255)" if mode == "light" else "rgb(14, 27, 52)"
+    expected = "rgb(255, 255, 255)" if mode == "light" else "rgb(44, 44, 46)"
     assert panel.evaluate("el => getComputedStyle(el).backgroundColor") == expected
     assert panel.evaluate("el => getComputedStyle(el).colorScheme") == mode
     assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -63,8 +64,12 @@ def check_submissions(page, window, original):
     tools.get_by_role("button", name="编辑", exact=True).click()
     page.fill("#port", "3391")
     dialog.get_by_role("switch", name="共享剪贴板").check()
+    dialog.locator(".redirect summary").click()
+    dialog.get_by_role("switch", name="重定向麦克风").check()
+    dialog.locator("#usb").fill("1234:ABCD")
     submit(5)
-    assert window.data["profiles"] == [original, dict(added, port=3391, clipboard=True)]
+    redirect = dict(microphone=True, printer=False, camera=False, drive=False, usb="1234:abcd")
+    assert window.data["profiles"] == [original, dict(added, port=3391, clipboard=True, redirect=redirect)]
     tools.get_by_role("button", name="删除", exact=True).click()
     submit(6, "确认删除")
     assert window.data["profiles"] == [original]
@@ -83,6 +88,9 @@ def run(state, port, browser, admin):
     page.goto(url)
     to_light = page.get_by_role("button", name="浅色模式", exact=True)
     to_dark = page.get_by_role("button", name="深色模式", exact=True)
+    check_theme(page, ".login-panel", "light")
+    page.screenshot(path=str(out / "login-light.png"))
+    to_dark.click()
     check_theme(page, ".login-panel", "dark")
     page.screenshot(path=str(out / "login-dark.png"))
     page.set_viewport_size(dict(width=360, height=640))
@@ -105,13 +113,23 @@ def run(state, port, browser, admin):
     window.resize(1920, 1080)
     window.show()
     wait(lambda: window.online)
+    seat = (state / "seat.token").read_text().strip()
+    assert seat != viewer
+    window.remote = RemoteControl(window, seat)
+    window.remote.poll()
+    wait(lambda: window.remote.reply is None)
+    assert page.request.get(url + "/api/health").json()["ready"]
+    print("PASS Qt seat heartbeat and health endpoint")
     window.unlock()
     window.unlock_box.field.setText(admin)
     window.unlock_box.go.click()
     wait(lambda: window.editor is not None)
     profile = dict(id="testhost1", name="办公电脑", host="office.example.test",
                    username="alice", port=3389, domain="", audio=True, clipboard=False)
-    window.save(dict(window.data, profiles=[profile]))
+    from device_policy import DEFAULTS, SECURITY
+    policy = DEFAULTS | {"audio": False, "input": True}
+    restrictions = SECURITY | {"printer": True, "clipboard": False}
+    window.save(dict(window.data, profiles=[profile], devicePolicy=policy, securityPolicy=restrictions))
     wait(lambda: window.data["revision"] == 2)
     window.lock()
     page.get_by_role("heading", name="办公电脑", exact=True).wait_for()
@@ -120,14 +138,14 @@ def run(state, port, browser, admin):
     page.get_by_text("配置版本 3", exact=True).wait_for()
     wait(lambda: window.data["defaultId"] == profile["id"])
     assert window.data["revision"] == 3 and not window.data["autoConnect"]
+    assert window.data["devicePolicy"] == policy
+    assert window.data["securityPolicy"] == restrictions
     print("PASS Web → Qt: revision 3, default without autoconnect")
     wait(lambda: any(c.isVisible() and c.default and c.profile == profile
                      for c in window.findChildren(Card)))
     assert window.grab().save(str(out / "desktop.png"))
     page.locator(".notice").wait_for(state="hidden")
     check_theme(page, ".desktop-list", "light")
-    window.theme_button.click()
-    app.processEvents()
     assert window.property("light") and window.theme_button.text() == "深色模式"
     assert window.grab().save(str(out / "desktop-light.png"))
     page.screenshot(path=str(out / "web-light.png"))
@@ -138,6 +156,7 @@ def run(state, port, browser, admin):
             to_dark.click()
             window.theme_button.click()
             app.processEvents()
+            assert window.grab().save(str(out / "desktop-dark.png"))
             assert not window.property("light") and window.theme_button.text() == "浅色模式"
         check_theme(page, ".desktop-list", mode)
         check_theme(page, ".startup", mode)
@@ -229,9 +248,7 @@ if __name__ == "__main__":
     layout.endLayout()
     runs = layout.glyphRuns()
     assert runs and all(all(r.glyphIndexes()) for r in runs), "Missing Qt screenshot fonts"
-    app.setStyle("Fusion")
-    app.setFont(font(15))
-    app.setStyleSheet(STYLE)
+    apply_style(app)
     out = Path(sys.argv[2]).resolve()
     out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out) as tmp, sync_playwright() as pw:

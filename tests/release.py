@@ -18,7 +18,7 @@ class ReleaseTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.out = self.root / "release"
         self.archive = self.out / "ThinOS-linux-amd64.tar.gz"
-        for f in ("README.md", "deploy/start", "deploy/preview.sh", "deploy/smoke.py",
+        for f in ("deploy/manager.py", "deploy/update.py", "deploy/device-policy.py", "README.md", "deploy/start", "deploy/preview.sh", "deploy/smoke.py",
                   "deploy/ROLLBACK.sh", "deploy/package.py", "deploy/kiosk.py", "deploy/admin.py"):
             self.write(f, (ROOT / f).read_bytes())
         self.write("deploy/build-stream.sh", (ROOT / "deploy/build-stream.sh").read_bytes())
@@ -95,7 +95,12 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(tar.getmember("ThinOS-linux/thinos-stream").mode, 0o755)
             self.assertTrue(tar.getmember("ThinOS-linux/stream/host.cpp").isfile())
             self.assertNotIn("ThinOS-linux/Moonlight.AppImage", tar.getnames())
-            for module in ("moonlight", "moonlight_pair", "moonlight_settings", "moonlight_host",
+            self.assertTrue(tar.getmember("ThinOS-linux/deploy/device-policy.py").isfile())
+            self.assertEqual(tar.getnames()[0], "ThinOS-linux/VERSION")
+            self.assertTrue(tar.getmember("ThinOS-linux/deploy/update.py").isfile())
+            for module in ("remote_devices", "telemetry", "diagnostics", "remote_control", "peripherals", "usb", "printer", "camera", "hardware", "monitor",
+                           "security", "redirection", "quick_panel", "network", "audio", "display", "bluetooth", "input_devices",
+                           "power", "device_policy", "moonlight", "moonlight_pair", "moonlight_settings", "moonlight_host",
                            "moonlight_discovery", "moonlight_library"):
                 self.assertTrue(tar.getmember(f"ThinOS-linux/desktop/{module}.py").isfile())
             self.assertTrue(tar.getmember("ThinOS-linux/deploy/admin.py").isfile())

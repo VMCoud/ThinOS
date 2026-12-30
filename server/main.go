@@ -17,15 +17,20 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 type service struct {
-	db     *store
-	auth   authentication
-	viewer string
-	static http.Handler
-	port   int
+	fleet, dir string
+	agent      *agent
+	db         *store
+	auth       authentication
+	viewer     string
+	seat       string
+	secrets    sync.Map
+	static     http.Handler
+	port       int
 }
 
 func tokenFile(dir, name string) (string, error) {
@@ -87,8 +92,29 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 	port := ":" + strconv.Itoa(s.port)
 	origin := r.Header.Get("Origin")
-	if (r.Host != "127.0.0.1"+port && r.Host != "localhost"+port) || (origin != "" && origin != "http://"+r.Host) {
+	if s.fleet != "" {
+		if r.TLS == nil || r.Host != s.fleet || (origin != "" && origin != "https://"+r.Host) {
+			failure(w, 403, "管理中心地址无效")
+			return
+		}
+		if r.URL.Path == "/api/fleet" || strings.HasPrefix(r.URL.Path, "/api/fleet/") {
+			s.manage(w, r)
+			return
+		}
+		if r.URL.Path == "/api/config" {
+			http.NotFound(w, r)
+			return
+		}
+	} else if (r.Host != "127.0.0.1"+port && r.Host != "localhost"+port) || (origin != "" && origin != "http://"+r.Host) {
 		failure(w, 403, "请通过本机地址访问")
+		return
+	}
+	if r.URL.Path == "/api/mode" {
+		respond(w, 200, map[string]bool{"fleet": s.fleet != ""})
+		return
+	}
+	if s.agent != nil && (r.URL.Path == "/api/seat" || r.URL.Path == "/api/bind" || r.URL.Path == "/api/health") {
+		s.localAgent(w, r)
 		return
 	}
 	switch r.URL.Path {
@@ -169,6 +195,10 @@ func run() error {
 	port := flag.Int("port", 8765, "本机 HTTP 端口")
 	initOnly := flag.Bool("init", false, "仅初始化令牌和数据库")
 	setAdmin := flag.Bool("set-admin", false, "通过标准输入设置管理员账号")
+	fleet := flag.String("fleet", "", "集中管理 HTTPS 主机名:端口")
+	listen := flag.String("listen", "", "管理中心监听地址")
+	cert := flag.String("cert", "", "HTTPS 证书")
+	key := flag.String("key", "", "HTTPS 私钥")
 	flag.Parse()
 	if *port < 1024 || *port > 65535 {
 		return errors.New("无效端口")
@@ -184,6 +214,10 @@ func run() error {
 		return errors.New("状态目录必须为私有目录 (0700)")
 	}
 	viewer, err := tokenFile(*dir, "viewer")
+	if err != nil {
+		return err
+	}
+	seat, err := tokenFile(*dir, "seat")
 	if err != nil {
 		return err
 	}
@@ -212,10 +246,33 @@ func run() error {
 	}
 	defer root.Close()
 	addr := "127.0.0.1:" + strconv.Itoa(*port)
+	handler := &service{db: db, viewer: viewer, seat: seat, static: http.FileServerFS(root.FS()), port: *port, dir: *dir, fleet: *fleet}
+	if *fleet != "" {
+		if *listen == "" || *cert == "" || *key == "" {
+			return errors.New("管理中心需要监听地址和 TLS 证书")
+		}
+		if err = initFleet(db); err != nil {
+			return err
+		}
+		addr = *listen
+		go handler.maintain()
+	} else {
+		handler.agent, err = newAgent(db, *dir, filepath.Dir(filepath.Clean(*web)))
+		if err != nil {
+			return err
+		}
+		go handler.agent.loop()
+	}
 	srv := &http.Server{
-		Addr: addr, Handler: &service{db: db, viewer: viewer, static: http.FileServerFS(root.FS()), port: *port},
+		Addr: addr, Handler: handler,
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 10 * time.Second,
 		IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
+	}
+	if *fleet != "" {
+		srv.ReadTimeout = 5 * time.Minute
+		srv.WriteTimeout = 6 * time.Minute
+		log.Printf("ThinOS Fleet https://%s/", *fleet)
+		return srv.ListenAndServeTLS(*cert, *key)
 	}
 	log.Printf("ThinOS Manager http://%s/ （状态目录：%s）", addr, *dir)
 	return srv.ListenAndServe()

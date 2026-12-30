@@ -1,5 +1,20 @@
+<script>
+import { computed, ref, watch } from 'vue'
+
+export function useTheme() {
+  const light = ref(true)
+  const themeLabel = computed(() => light.value ? '深色模式' : '浅色模式')
+  const tint = document.querySelector('meta[name="theme-color"]')
+  watch(light, value => {
+    document.documentElement.dataset.theme = value ? 'light' : 'dark'
+    tint.content = getComputedStyle(document.documentElement).getPropertyValue('--base').trim()
+  }, { immediate: true })
+  return { light, themeLabel }
+}
+</script>
+
 <script setup>
-import { computed, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { nextTick, onUnmounted, shallowRef } from 'vue'
 import { CircleCheck, LogOut, Moon, ShieldCheck, Sun } from '@lucide/vue'
 import LoginPanel from './LoginPanel.vue'
 import DesktopList from './DesktopList.vue'
@@ -9,12 +24,7 @@ import { useDevice } from './device.js'
 import { settingsOf, withDefault, removeProfile, moveProfile, newProfile } from './config.js'
 
 const { config, changePassword, changeError, busy, error, syncError, needsReload, login, logout, save } = useDevice()
-const light = ref(false)
-const themeLabel = computed(() => light.value ? '深色模式' : '浅色模式')
-watch(light, value => {
-  document.documentElement.dataset.theme = value ? 'light' : 'dark'
-})
-
+const { light, themeLabel } = useTheme()
 const startup = shallowRef(null)
 const editor = shallowRef(null)
 const credentials = ref(null)

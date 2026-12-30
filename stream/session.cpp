@@ -137,7 +137,7 @@ int stream(Options options) {
         while (active && SDL_PollEvent(&event)) active = input.handle(event, renderer.viewport(), options.stats);
         auto now = LiGetMicroseconds();
         AVFrame* frame = now >= next ? takeFrame() : nullptr;
-        stats.tick(frame != nullptr, options.stats);
+        const bool presenting = frame != nullptr;
         if (frame) {
             bool ok = renderer.present(frame);
             av_frame_free(&frame);
@@ -147,6 +147,7 @@ int stream(Options options) {
             }
             if (options.pacing) next = now + 1000000/options.config.fps;
         } else SDL_Delay(1);
+        stats.tick(presenting, options.stats);
     }
     LiStopConnection();
     if (!active || stopRequested) return 0;

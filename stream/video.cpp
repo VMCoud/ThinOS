@@ -1,4 +1,5 @@
 #include "video.h"
+#include "stats.h"
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -13,6 +14,7 @@ namespace {
 AVCodecContext* decoder;
 AVFrame* latest;
 std::mutex frameLock;
+VideoSample sample;
 std::atomic<bool> failed{false}, hardware{false};
 const Options* options;
 int decodeErrors;
@@ -106,6 +108,11 @@ int submit(PDECODE_UNIT unit) {
         memcpy(packet->data + length, part->data, part->length);
         length += part->length;
     }
+    auto started = LiGetMicroseconds();
+    {
+        std::lock_guard<std::mutex> guard(frameLock);
+        sample.bytes += length;
+    }
     int status = length == packet->size ? avcodec_send_packet(decoder, packet) : -1;
     av_packet_free(&packet);
     while (status >= 0) {
@@ -129,7 +136,12 @@ int submit(PDECODE_UNIT unit) {
             return DR_NEED_IDR;
         }
         decodeErrors = 0;
+        const auto finished = LiGetMicroseconds();
         std::lock_guard<std::mutex> guard(frameLock);
+        sample.decodeUs += finished - started;
+        started = finished;
+        ++sample.decoded;
+        if (latest) ++sample.replaced;
         av_frame_free(&latest);
         latest = frame;
     }
@@ -145,6 +157,13 @@ int compatibleFormats(const Options& settings, int modes) {
     if (settings.decoder == "hardware" || (settings.codec == "auto" && accelerated))
         return accelerated;
     return available;
+}
+
+VideoSample takeVideoSample() {
+    std::lock_guard<std::mutex> guard(frameLock);
+    const auto result = sample;
+    sample = {};
+    return result;
 }
 
 AVFrame* takeFrame() {

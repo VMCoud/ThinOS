@@ -7,6 +7,8 @@ from PySide6.QtCore import (QObject, QProcess, QProcessEnvironment, QTemporaryDi
                             QTimer, Signal)
 from PySide6.QtWidgets import QApplication, QWidget
 
+from redirection import capabilities, redirect_args
+from device_policy import SECURITY
 from session_toolbar import make_toolbar
 from rdp_performance import TITLES, load_performance
 
@@ -28,7 +30,7 @@ def _valid_host(host):
     return all(_DNS_LABEL.fullmatch(part) for part in host.split("."))
 
 
-def _arguments(profile, performance, h264):
+def _arguments(profile, performance, h264, policy, channels):
     if not isinstance(profile, dict):
         raise ValueError("连接配置无效，请重新选择远程桌面。")
     host, port = profile.get("host"), profile.get("port")
@@ -48,8 +50,8 @@ def _arguments(profile, performance, h264):
 
     # NLA requires TLS. Do not fall back to legacy RDP or retry a failed login.
     args = [f"/v:{host}:{port}", f"/u:{user}", "/f", "/sec:nla", "/cert:deny",
-            "/from-stdin:force", "/log-level:OFF",
-            "+clipboard" if clipboard else "-clipboard"]
+            "/from-stdin:force", "/log-level:OFF"]
+    args.extend(redirect_args(profile, policy, channels))
     args.extend(performance.arguments(audio, h264))
     if domain:
         args.append(f"/d:{domain}")
@@ -112,6 +114,8 @@ class Session(QObject):
         self._kill_timer.setSingleShot(True)
         self._kill_timer.timeout.connect(self._force_stop)
         self._h264 = False
+        self.security = SECURITY.copy()
+        self.channels = set()
         if QApplication.instance() and QApplication.platformName() == "xcb":
             self._probe_codecs()
 
@@ -126,6 +130,8 @@ class Session(QObject):
         def complete(code, status):
             timeout.stop()
             output = bytes(probe.readAllStandardOutput())
+            if status == QProcess.NormalExit and code == 0:
+                self.channels = capabilities(output.decode(errors="replace"))
             self._h264 = (status == QProcess.ExitStatus.NormalExit and code == 0
                           and b"WITH_GFX_H264=ON" in output.split())
             probe.deleteLater()
@@ -142,7 +148,7 @@ class Session(QObject):
             return
         try:
             performance = load_performance()
-            args = _arguments(profile, performance, self._h264)
+            args = _arguments(profile, performance, self._h264, self.security, self.channels)
             line = _password_line(password)
         except ValueError as error:
             self.finished.emit(str(error))
@@ -174,7 +180,7 @@ class Session(QObject):
                           f"断线重连  {performance.retries} 次    "
                           f"动态分辨率  {'开启' if performance.dynamic else '关闭'}\n"
                           f"音频播放  {'开启' if profile['audio'] else '关闭'}    "
-                          f"剪贴板  {'开启' if profile['clipboard'] else '关闭'}")
+                          f"剪贴板  {'开启' if '-clipboard' not in args else '关闭'}")
         self.status.emit("正在启动远程桌面…")
         if self._proc is not proc:
             return

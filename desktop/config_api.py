@@ -7,6 +7,8 @@ import re
 import unicodedata
 
 from PySide6.QtCore import QObject, QUrl
+from device_policy import LABELS, SECURITY
+from redirection import validate_redirect
 from moonlight_settings import validate as validate_stream
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkProxy, QNetworkRequest
 
@@ -47,9 +49,17 @@ def check(config: dict) -> None:
         if not ok:
             raise ValueError(message)
 
-    require(isinstance(config, dict) and set(config) == {
+    require(isinstance(config, dict) and set(config) - {"devicePolicy", "securityPolicy"} == {
         "revision", "profiles", "defaultId", "autoConnect", "delay"
     })
+    if "securityPolicy" in config:
+        policy = config["securityPolicy"]
+        require(isinstance(policy, dict) and policy.keys() == SECURITY.keys()
+                and all(type(value) is bool for value in policy.values()), "安全策略格式无效")
+    if "devicePolicy" in config:
+        policy = config["devicePolicy"]
+        require(isinstance(policy, dict) and policy.keys() == LABELS.keys()
+                and all(type(value) is bool for value in policy.values()), "设备权限格式无效")
     require(type(config["revision"]) is int and config["revision"] > 0)
     require(type(config["delay"]) is int and config["delay"] in DELAYS)
     require(type(config["autoConnect"]) is bool and isinstance(config["defaultId"], str))
@@ -60,7 +70,11 @@ def check(config: dict) -> None:
         require(isinstance(profile, dict))
         stream = "moonlight" in profile
         fields = {"id", "name", "host", "moonlight"} if stream else FIELDS
-        require(set(profile) == fields)
+        if not stream and "redirect" in profile:
+            validate_redirect(profile["redirect"])
+            require(set(profile) == fields | {"redirect"})
+        else:
+            require(set(profile) == fields)
         for field in fields - {"port", "audio", "clipboard", "moonlight"}:
             value = profile[field]
             require(isinstance(value, str) and value == value.strip() and
@@ -112,6 +126,15 @@ class ConfigAPI(QObject):
                 raise ValueError("会话格式无效")
             req.setRawHeader(b"Authorization", b"Bearer " + token.encode("ascii"))
         return req
+
+    def local(self, path, token, method, data=None):
+        request = self._request(path, token)
+        if method == "GET":
+            return self.network.get(request)
+        if method == "DELETE":
+            return self.network.deleteResource(request)
+        request.setRawHeader(b"Content-Type", b"application/json")
+        return self.network.post(request, json.dumps(data).encode())
 
     def logout(self, token):
         if token:

@@ -65,7 +65,11 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if ROOT.name.endswith(".disabled") or not os.path.samestat(os.fstat(lock.fileno()), os.stat(__file__)):
             parser.error("安装目录已停用或已更换")
-        return run(args, parser)
+        result = run(args, parser)
+    if result == "upgrade":
+        os.chdir(ROOT.parent)
+        os.execv(sys.executable, [sys.executable, "-I", ROOT / "deploy/update.py", "standalone", *sys.argv[1:]])
+    return result
 
 
 def run(args, parser):
@@ -119,6 +123,8 @@ def run(args, parser):
                    STATE / "viewer.token", *(["--windowed"] if args.windowed else []))
         while qt.poll() is None:
             checkpoint()
+            if (STATE / "upgrade.ready").is_file():
+                return "upgrade"
             if any(p.poll() is not None for p in children[:-1]):
                 sys.exit("配置服务或窗口管理器已退出")
             time.sleep(.5)

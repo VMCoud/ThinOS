@@ -1,5 +1,6 @@
 """Build the single-entry Vue + Qt release. Publish only a verified archive."""
 import hashlib
+import io
 from html.parser import HTMLParser
 import os
 from pathlib import Path
@@ -49,9 +50,11 @@ def package(root, out):
     assets.close()
     if not assets.entry or not any(s.endswith(".css") for s in assets.refs):
         raise ValueError("missing Vue entry or stylesheet")
-    modules = ("main config_api device settings editor home rdp_performance session session_toolbar "
+    modules = ("remote_devices telemetry diagnostics remote_control peripherals usb printer camera hardware monitor security redirection "
+               "quick_panel network audio display bluetooth input_devices power device_policy "
+               "main config_api device settings editor home rdp_performance session session_toolbar "
                "visual moonlight moonlight_pair moonlight_settings moonlight_host moonlight_discovery moonlight_library").split()
-    names = ["README.md", "deploy/start", "deploy/preview.sh", "deploy/smoke.py", "deploy/kiosk.py", "deploy/admin.py",
+    names = ["deploy/manager.py", "deploy/update.py", "deploy/device-policy.py", "README.md", "deploy/start", "deploy/preview.sh", "deploy/smoke.py", "deploy/kiosk.py", "deploy/admin.py",
              "deploy/ROLLBACK.sh", "web/dist/index.html", *sorted(assets.refs)]
     names.extend("desktop/" + module + ".py" for module in modules)
     names.extend(["deploy/build-stream.sh", "stream/CMakeLists.txt", "stream/tests.cpp", "stream/main.cpp"])
@@ -64,6 +67,13 @@ def package(root, out):
     with tempfile.TemporaryDirectory(dir=out) as work:
         archive = Path(work) / target.name
         with tarfile.open(archive, "x:gz") as tar:
+            version = os.environ.get("THINOS_VERSION", "0.1-dev")
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}", version):
+                raise ValueError("invalid release version")
+            data = (version + "\n").encode()
+            entry = tarfile.TarInfo("ThinOS-linux/VERSION")
+            entry.size = len(data)
+            tar.addfile(norm(entry), io.BytesIO(data))
             for name, path in files.items():
                 if path.resolve() != path or not path.is_file() or not path.stat().st_size:
                     raise ValueError("missing, empty or linked file: " + name)

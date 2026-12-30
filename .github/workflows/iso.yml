@@ -23,7 +23,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates curl git golang-go python3 xorriso \
+            ca-certificates curl git golang-go python3 python3-cryptography xorriso \
             build-essential cmake pkg-config libsdl2-dev libva-dev libavcodec-dev \
             libavutil-dev libswscale-dev libopus-dev libssl-dev libcurl4-openssl-dev libtinyxml2-dev
 
@@ -45,13 +45,14 @@ jobs:
         working-directory: web
         run: |
           npm ci
-          node --test test/config.test.js
+          node --test
           npm run build
 
       - name: Test packaging and installer
         run: |
           python3 -I -B tests/release.py -v
           python3 -I -B tests/image.py -v
+          python3 -I -B tests/update.py -v
 
       - name: Build and test streaming engine
         run: |
@@ -61,7 +62,7 @@ jobs:
 
       - name: Package and verify application
         run: |
-          python3 -I -B deploy/package.py release
+          THINOS_VERSION="$GITHUB_SHA" python3 -I -B deploy/package.py release
           cd release
           sha256sum -c SHA256SUMS
 
@@ -80,6 +81,8 @@ jobs:
         with:
           name: ThinOS-13.8-amd64-netinst
           path: |
+            release/ThinOS-linux-amd64.tar.gz
+            release/SHA256SUMS
             release/ThinOS-13.8-amd64-netinst.iso
             release/ThinOS-13.8-amd64-netinst.iso.sha256
           compression-level: 0

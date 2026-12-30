@@ -32,7 +32,7 @@ cd ThinOS-linux
 图形版还需要以下依赖（安装会修改系统；仅在确认后执行）：
 
 ```sh
-sudo apt-get install --no-install-recommends python3-pyside6.qtwidgets python3-pyside6.qtnetwork freerdp3-x11 xinit xserver-xorg-core xserver-xorg-input-libinput x11-xserver-utils x11-utils xauth openbox xvfb fonts-noto-cjk pulseaudio-utils network-manager avahi-daemon avahi-utils libsdl2-2.0-0 libavcodec61 libavutil59 libswscale8 libopus0 libssl3t64 libcurl4t64 libtinyxml2-11 libgl1-mesa-dri mesa-va-drivers libva2 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libpulse0
+sudo apt-get install --no-install-recommends python3-pyside6.qtwidgets python3-pyside6.qtnetwork python3-cryptography iproute2 iputils-ping ca-certificates freerdp3-x11 xinit xserver-xorg-core xserver-xorg-input-libinput x11-xserver-utils x11-utils xauth openbox xvfb fonts-noto-cjk pulseaudio-utils sound-theme-freedesktop bluez libspa-0.2-bluetooth xinput x11-xkb-utils numlockx udisks2 cups cups-client ffmpeg pciutils vainfo network-manager avahi-daemon avahi-utils libsdl2-2.0-0 libavcodec61 libavutil59 libswscale8 libopus0 libssl3t64 libcurl4t64 libtinyxml2-11 libgl1-mesa-dri mesa-va-drivers libva2 libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libpulse0
 python3 -I deploy/smoke.py --gui  # 自动启动独立 Xvfb，不占用已有桌面
 ```
 
@@ -58,7 +58,95 @@ Web 登录和 Qt 管理解锁共用一个账号。默认用户名为 `admin`，�
 两端约每 3 秒同步。冲突时请重新载入，不要覆盖其他人的新配置。
 启动倒计时结束会请求输入 RDP 密码，不保存密码。使用 NLA 和可信证书；主机名须匹配证书。
 已建立的会话断线后，FreeRDP 默认最多尝试重连 3 次，实际恢复取决于服务器和网络。认证失败时请手动核对凭据。
-管理员在设备设置中可以激活 NetworkManager 已保存且有权限使用的有线或无线连接，操作可能中断网络。由 ifupdown 管理的接口需要先由维护人员迁移到 NetworkManager。X11 显示模式可试用 15 秒，超时或关闭面板时尝试恢复原模式。保留的模式只对当前 X 会话有效。
+### 本机设备设置
+
+首页右下角和远程会话顶部悬浮栏都可打开快捷设置，点击「全部设置」进入设备中心。管理员解锁后，在「设备设置 → 用户权限」勾选普通用户可用功能，关闭面板并在管理员页面保存。初始允许连接 Wi-Fi、调整扬声器和麦克风、修改显示、关机和重启。策略约束 ThinOS 界面，各操作仍需 Linux 运行账户获得对应系统权限。
+
+- 网络使用 NetworkManager。可启停有线连接、切换已保存的连接、扫描并连接开放或个人密码 Wi-Fi。Wi-Fi 密码经标准输入传给 nmcli。切换网络可能中断会话。ifupdown 管理的网卡需先迁移。修改地址前先「读取网卡」，选择活动连接，填写 DHCP 或单个静态 IPv4 地址及前缀，可指定网关和多个 DNS。试用前通过 busctl 建立恢复点，确认后才保存。30 秒未确认或关闭面板会请求回退，进程意外中止时由 NetworkManager 在创建恢复点 60 秒后兜底。恢复点仅覆盖 IPv4 与 DNS 试用。
+- 声音通过 pactl 设置默认输出、麦克风、音量及静音，使用 paplay 播放测试音。需要 PulseAudio 或 PipeWire 的 PulseAudio 兼容服务。仅安装 wpctl 时可从本机概览和悬浮栏调节输出音量。
+- 显示支持已启用屏幕的分辨率、刷新率、相对位置、旋转和软件亮度。试用模式或布局后需在 15 秒内确认，超时或关闭时尝试恢复。显示、鼠标、键盘及 DPMS 自动息屏设置作用于本次 X11 会话。
+- 蓝牙使用 BlueZ，支持扫描、无需输入 PIN 的配对、连接、断开和移除。蓝牙音频还需系统音频服务支持。电源操作需确认，挂起和休眠取决于硬件、系统配置与 logind 授权。
+
+
+### 外设与安全策略
+
+管理员在「设备设置 → 安全策略」设置终端上限，关闭面板后点击「保存配置」。默认允许查看外部设备、硬件和性能，以及按桌面配置共享普通剪贴板。USB 存储、本机打印管理、摄像头预览、文件传输和新增重定向默认关闭。旧配置沿用原有声音、剪贴板开关。Qt 和 Web 的 RDP 编辑器均可展开「外设重定向」。策略优先于桌面设置，放开权限后重新连接生效。同步时若撤回当前会话申请并已获准的通道，终端会断开 RDP 连接。
+
+- 「外部设备」每两秒刷新 USB 标识和端口。「USB 管理」可挂载和安全卸载 USB 磁盘卷，先退出使用该卷的程序，全部卷卸载后再拔出。专用终端通过 polkit 和按需启动的 thinos-policy 服务控制 thinos-seat 的 UDisks 新挂载请求。存储权限关闭时阻止 USB 和总线未知的挂载请求，已挂载卷需单独卸载。独立应用沿用运行账户的系统权限。
+- 映射 USB 存储需要同时打开「使用 USB 存储」「RDP 文件传输」及桌面的对应开关。连接时映射 /media 或 /run/media 下符合路径要求的已挂载 USB 卷。文件传输关闭时剪贴板使用 FreeRDP 3.15 的 /clipboard:files-to:off。
+- 打印机使用 CUPS 已配置队列，支持设置默认和打印测试页。麦克风在「声音」中点击测试后显示实时峰值，摄像头在「摄像头」中选择并开始预览。离开页面会停止本地采集。
+- USB 摄像头通过 FreeRDP URBDRC 转发，需连接单台视频设备。含音频接口时还要允许并勾选麦克风。指定 USB 外设使用「外部设备」中的厂商号和产品号，限唯一匹配、接口均为厂商专用类的设备。客户端需编译相应通道，运行账户需有设备访问权限，远端需允许重定向。
+- 「硬件信息」显示系统可读取的设备和 VA-API 解码能力。「性能监控」每秒采集本机 CPU、内存、磁盘、温度及非回环网卡合计流量。远程会话也可从悬浮栏进入。Moonlight 统计还显示呈现帧率、RTT、解码方式、平均解码耗时（含硬解回读）、视频载荷码率及采样期内被新帧替换的未呈现帧数。缺失的传感器或权限受限的序列号会显示不可用。
+
+## 集中管理中心
+
+### 启动与注册
+
+在中心主机上准备与访问域名匹配的 TLS 证书和私钥，以及独立的私有状态目录（Linux 权限 0700）。状态目录和私钥放在 `web/dist` 外。中心使用自己的 SQLite 数据库和管理员账号。以下命令从解压后的应用目录运行，替换域名与证书路径。Windows 源码构建后可加 `--server ../release/thinosd.exe`。
+
+```sh
+python3 -I deploy/manager.py --state ../fleet-state --host fleet.example.com:8443 --listen :8443 --cert ../tls/fullchain.pem --key ../tls/key.pem --init-admin
+```
+
+首次按提示设置管理员，后续启动去掉 `--init-admin`。浏览器和终端使用同一个地址 `https://fleet.example.com:8443`。主机名和非默认端口须与 `--host` 一致。使用私有 CA 时，在浏览器信任该 CA，并将 PEM 根证书放在各终端状态目录的 `manager-ca.pem`，重启本机配置服务后生效。独立应用使用 `~/.local/share/thinos`，专用终端使用 `/var/lib/thinos`，后者由 `thinos-config` 读取。
+
+1. 在中心「终端管理」生成一次性注册码，15 分钟内有效。每台终端使用独立的码。
+2. 在终端解锁管理员，打开「设备设置 → 集中管理」，填写中心地址、设备名称和注册码，点击「申请注册」。
+3. 在中心核对设备并批准。终端主动连接中心，通常每 5 秒同步一次。20 秒未收到心跳显示离线。「等待桌面」表示配置服务在线，尚未收到近期桌面状态。
+4. 退管时在中心移除设备并在本机解除绑定。重新注册需新码。只读配置使用 `viewer.token`，桌面心跳、任务领取与回执使用独立的 `seat.token`。
+
+### 批量管理
+
+- 终端批准后同步桌面配置、设备权限、硬件、IP、MAC 和当前会话状态。中心可分组、筛选并选中设备，一次最多操作 500 台。选择会跨页面保留，确认时核对目标数量。
+- 「配置模板」下发完整配置，会覆盖桌面、启动设置和权限。「安全策略」仅合并权限。终端详情可恢复历史配置。遇到版本冲突，先刷新核对本机变更再下发。
+- 「终端管理」支持刷新、音量、静音、断开会话和电源操作。音量控制依赖 pactl，电源操作依赖本机会话权限。操作可能中断正在使用的会话。「远程诊断」检查网关、默认桌面解析与端口、声音、显示、USB 和客户端，日志只返回事件类别。
+- 「任务队列」可取消排队中的任务。普通任务默认有效 1 小时。终端重启前未能确认的外部操作显示结果未知，需核对实机。中心展示最近 500 条任务、100 条配置历史和 300 条操作日志。
+
+### 远程设备控制
+
+在「终端管理 → 详情」选择「读取设备与扫描热点」。终端通过 NetworkManager、X11、PulseAudio 兼容服务、BlueZ、UDisks 和 CUPS 查询当前设备。完成后可按网络、声音、显示和外设切换，设备变化后重新读取清单。
+
+- IPv4 支持 DHCP 和带前缀长度的静态地址、网关、DNS。Wi-Fi 通过所选网卡和热点 BSSID 连接。中心仅在内存短暂保存 Wi-Fi 密码，终端以标准输入交给 nmcli。中心重启后需要重新提交尚未领取的密码。
+- 网络和显示变更先试用 45 秒，在详情中点击「确认保留」。预留心跳传输时间。超时或连接中断，终端请求回退。NetworkManager 另设 100 秒恢复点。显示设置作用于当前 X11 会话。试用期间请避免同时在本机改动同一设备。
+- 声音可指定默认输出和麦克风，分别设置音量与静音。蓝牙可连接或断开已知设备。USB 存储支持挂载及安全卸载，拔出前需卸载全部卷。打印机可设为默认或发送测试页。实际操作受终端账户、本地服务和设备权限限制。
+
+### 监控、告警与自动化
+
+「实时监控」按终端展示最近一小时的 CPU、内存、系统盘、温度与上下行速率，网络统计覆盖整台终端。CPU 温度达到 85 °C、系统盘占用达到 90% 或心跳中断超过 20 秒时触发告警。在「告警中心」标记处理人，指标恢复后自动记录结束时间。缺失采样不会作为零值处理。
+
+「自动化计划」按 UTC 输入起始时间，支持一次、每天及每周指定日期，下一次时间按浏览器本地时区显示。计划执行时匹配当前组成员。默认跳过离线终端，勾选补执行后最近一次计划可在 24 小时内执行。明确失败的任务可重试 0–3 次，任务队列显示执行结果。删除计划同时取消排队任务。
+
+「远程唤醒」由中心向本地 IPv4 广播地址的 UDP 9 端口发送 Wake-on-LAN 数据包。优先使用终端上报的物理有线网卡地址，要求固件和网卡开启唤醒且广播可达。发送结果与后续上线状态分别查看。
+
+### 用户、审计与备份
+
+初始中心账号为超级管理员。在「用户与权限」添加账号或重置密码和角色。重置与删除会使该账号的旧会话失效。
+
+| 角色 | 管理范围 |
+| --- | --- |
+| 超级管理员 | 全部设备、账号、审计和数据库备份 |
+| 运维管理员 | 全部设备、分组、模板、策略、计划、升级和远程操作 |
+| 普通管理员 | 一个指定分组内的终端配置、远程操作、监控和告警处理 |
+| 只读用户 | 查看终端、任务与监控，导出设备清单 |
+
+「备份与恢复」可导出 Excel 兼容的 UTF-8 CSV。勾选设备后下载配置 JSON，按设备 ID 批量恢复时会覆盖桌面、启动设置与权限。一次最多导入 500 台、500 KiB，较大备份需拆分。版本冲突会在任务中提示。「操作日志」支持按操作人、操作或目标检索最近 300 条记录，并可导出全部日志。
+
+超级管理员可下载 SQLite 一致性快照。恢复中心数据库时先停止中心并备份整个私有状态目录，在新的私有状态目录中将快照命名为 `config.db`，按需复制 `release.pub`，再使用新路径启动中心。恢复前核对计划和待执行任务，快照也会恢复当时的账号及设备授权。
+
+### 签名升级与回退
+
+构建时为每次发布设置唯一的 `THINOS_VERSION`，默认值为 `0.1-dev`，CI 使用提交 SHA。使用安装了 Python cryptography 的离线签名机，在已创建的私有目录中生成一次 Ed25519 密钥，再签署 `deploy/package.py` 生成的应用包。
+
+```sh
+python3 -I deploy/update.py keygen ../signing
+python3 -I deploy/update.py sign ../signing/release.key ../release/ThinOS-linux-amd64.tar.gz ../release/ThinOS-linux.thinos
+```
+
+私钥留在签名机。将二进制 `release.pub` 分发到中心和各终端的状态目录。专用终端还需由 root 安装同一公钥到 `/etc/thinos-release.pub`，仅 root 可写。中心和终端均校验签名，安装器解包前再次验签。
+
+在「系统升级」上传 `.thinos` 文件（最大 256 MiB），选择批次大小和间隔。每批自计划时间起有效 24 小时。独立应用需通过 `deploy/start` 启动桌面，运行账户需可写安装目录的上级目录。专用终端由 `thinos-update.path` 触发安装。升级会重启应用，要求 Linux 文件系统支持 `renameat2` 原子交换。
+
+安装器最多检查 45 次，连续 3 次确认本机 8765 端口报告目标版本且桌面有近期心跳后判定成功。启动检查失败时尝试换回旧版并重启。升级成功后旧版位于安装目录同级的 `.ThinOS-linux-previous-*/candidate`。配置数据库独立保存，回退只切换应用目录。若断电导致结果未知，请核对运行版本、备份目录与服务状态。
 
 ## Moonlight 与 Sunshine
 
@@ -112,15 +200,17 @@ Web 登录和 Qt 管理解锁共用一个账号。默认用户名为 `admin`，�
 
 ## 源码构建（Git Bash，Windows amd64）
 
-依赖 Go 1.24+、Node.js 22.12+、Python 3.13、PySide6、Playwright 与 Chrome。使用全新输出目录。
+依赖 Go 1.24+、Node.js 22.12+、Python 3.13、PySide6、cryptography、Playwright 与 Chrome。使用全新输出目录。
 
 ```sh
 set -e
 mkdir -p ../release
 (cd server && go test ./... && go build -o ../../release/thinosd.exe . && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../../release/thinosd .)
-(cd web && npm ci && node --test test/config.test.js && npm run build)
+(cd web && npm ci && node --test && npm run build)
 QT_QPA_PLATFORM=offscreen python -I -B -X utf8 -m unittest discover -s desktop
 python -I -B -X utf8 tests/sync.py ../release/thinosd.exe ../release
+python -I -B -X utf8 tests/operations.py ../release/thinosd.exe
+python -I -B -X utf8 tests/update.py -v
 python -I -X utf8 tests/release.py -v
 python -I -B -X utf8 tests/image.py -v
 curl -fL https://github.com/moonlight-stream/moonlight-qt/releases/download/v6.2.0/MoonlightSrc-6.2.0.tar.gz -o ../release/MoonlightSrc.tar.gz

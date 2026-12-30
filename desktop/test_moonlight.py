@@ -149,6 +149,16 @@ class MoonlightTests(unittest.TestCase):
         self.assertIn("CPU", bar.detail.text())
         self.assertTrue(bar.overlay.isVisible())
         self.assertEqual(bar.width(), width)
+        proc.output = b"STATS 59 2 CPU 1 2300 4 21000\n"
+        proc.readyReadStandardOutput.emit()
+        self.assertIn("2.30 ms", bar.detail.text())
+        self.assertIn("21.00 Mbps", bar.detail.text())
+        bar.set_monitor_allowed(False)
+        self.assertFalse(bar.overlay.isVisible())
+        self.assertNotIn("Mbps    替换", bar.detail.text())
+        bar.show_stats(90, 1, "CPU", True)
+        self.assertFalse(bar.overlay.isVisible())
+        bar.set_monitor_allowed(True)
         bar.home.click()
         proc.output = b"STATS 59 1 CPU 0\n"
         proc.readyReadStandardOutput.emit()
