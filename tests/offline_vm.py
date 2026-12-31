@@ -86,13 +86,17 @@ def boot(work, options):
            "-serial", "file:serial", "-qmp", "unix:qmp,server=on,wait=off", *options]
     proc = subprocess.Popen(cmd, cwd=work)
     try:
-        for _ in range(100):
-            if monitor.exists():
-                break
-            time.sleep(.1)
         with socket.socket(socket.AF_UNIX) as client:
             client.settimeout(10)
-            client.connect(str(monitor))
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    client.connect(str(monitor))
+                    break
+                except (FileNotFoundError, ConnectionRefusedError):
+                    if proc.poll() is not None or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(.1)
             stream = client.makefile("rwb", buffering=0)
             qmp(stream, "qmp_capabilities")
             start = time.monotonic()
