@@ -157,10 +157,10 @@ class DevicePanel(Sheet):
         if not hasattr(launcher, "apply_preferences"):
             launcher = None
         if self.admin:
-            self.page("通用", Hostname(), General(launcher))
+            self.page("通用", Hostname(launcher), General(launcher))
             self.page("外观", Appearance(launcher))
             self.page("桌面与启动", Startup(launcher, parent, draft))
-            self.page("日期与时间", DateTime())
+            self.page("日期与时间", DateTime(launcher))
             self.page("辅助功能", Accessibility(launcher))
         if allowed["network"] or allowed["wifi"]:
             sections = []

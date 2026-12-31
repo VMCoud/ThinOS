@@ -1,7 +1,11 @@
 #!/usr/bin/python3 -I
 """Install the dedicated Debian console session or run its restricted login shell."""
 from pathlib import Path
+import http.client
+import json
 import os
+import re
+import socket
 import subprocess
 import sys
 import time
@@ -55,10 +59,35 @@ RestartSec=6s
 """
 POLICY_SOCKET = Path("/etc/systemd/system/thinos-policy.socket")
 POLICY_SERVICE = POLICY_SOCKET.with_name("thinos-policy@.service")
+SETTINGS_SOCKET = UNIT.with_name("thinos-settings.socket")
+SETTINGS_SERVICE = UNIT.with_name("thinos-settings@.service")
+SETTINGS_PATH = "/run/thinos-settings.sock"
 POLICY_RULE = Path("/etc/polkit-1/rules.d/10-thinos-storage.rules")
 UPDATE_PATH = Path("/etc/systemd/system/thinos-update.path")
 UPDATE_UNIT = UPDATE_PATH.with_suffix(".service")
 FILES = {
+    SETTINGS_SOCKET: f"""[Socket]
+ListenStream={SETTINGS_PATH}
+SocketUser={PANEL}
+SocketMode=0600
+Accept=yes
+MaxConnections=4
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+""",
+    SETTINGS_SERVICE: f"""[Service]
+ExecStart=/usr/bin/python3 -I -B {SCRIPT} settings-serve {PANEL}
+StandardInput=socket
+StandardOutput=socket
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+RuntimeMaxSec=12
+""",
     UPDATE_PATH: """[Path]
 PathExists=/var/lib/thinos/upgrade.ready
 
@@ -128,6 +157,115 @@ def account(name):
         return None
 
 
+def settings_command(action, value):
+    if not isinstance(value, str):
+        raise ValueError
+    if action == "hostname" and re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", value):
+        return ["/usr/bin/hostnamectl", "--no-ask-password", "set-hostname", value]
+    if action == "ntp" and value in ("true", "false"):
+        return ["/usr/bin/timedatectl", "--no-ask-password", "set-ntp", value]
+    if action == "timezone" and re.fullmatch(r"[A-Za-z0-9_+][A-Za-z0-9_+-]*(?:/[A-Za-z0-9_+-]+)*", value):
+        path = Path("/usr/share/zoneinfo") / value
+        if path.is_file() and path.resolve().is_relative_to("/usr/share/zoneinfo"):
+            with path.open("rb") as zone:
+                if zone.read(4) == b"TZif":
+                    return ["/usr/bin/timedatectl", "--no-ask-password", "set-timezone", value]
+    raise ValueError
+
+
+def trusted_connection(sock, seat):
+    # Check the accepted connection before sending a session to a loopback port.
+    kiosk = seat == PANEL
+    user = account(SERVER if kiosk else seat)
+    if not user:
+        return False
+    state = STATE if kiosk else Path(user.pw_dir) / ".local/share/thinos"
+    web = ROOT / "web/dist" if kiosk else Path("web/dist")
+    expected = [b"-state", os.fsencode(state), b"-web", os.fsencode(web), b""]
+    remote = "0100007F:%04X" % sock.getsockname()[1]
+    for line in Path("/proc/net/tcp").read_text().splitlines()[1:]:
+        row = line.split()
+        if (row[1] == "0100007F:223D" and row[2] == remote and row[3] == "01"
+                and int(row[7]) == user.pw_uid and row[9] != "0"):
+            target = f"socket:[{row[9]}]"
+            break
+    else:
+        return False
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if proc.stat().st_uid != user.pw_uid or not (proc / "exe").samefile(ROOT / "thinosd"):
+                continue
+            args = (proc / "cmdline").read_bytes().split(b"\0")
+            if args[1:] != expected:
+                continue
+            for fd in (proc / "fd").iterdir():
+                if os.readlink(fd) == target:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def settings_admin(token, seat):
+    conn = http.client.HTTPConnection("127.0.0.1", 8765, timeout=2)
+    try:
+        conn.connect()
+        for _ in range(10):
+            if trusted_connection(conn.sock, seat):
+                break
+            time.sleep(.025)
+        else:
+            return False
+        conn.request("GET", "/api/config", headers={"Authorization": "Bearer " + token})
+        response = conn.getresponse()
+        return response.status == 200 and response.getheader("X-ThinOS-Role") == "admin"
+    finally:
+        conn.close()
+
+
+def apply_settings(raw, seat):
+    request = json.loads(raw)
+    if not isinstance(request, list) or len(request) != 3:
+        raise ValueError
+    token, action, value = request
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,4096}", token):
+        return "denied"
+    command = settings_command(action, value)
+    if not settings_admin(token, seat):
+        return "denied"
+    subprocess.run(command, timeout=6, check=True, stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return "ok"
+
+
+def serve_settings(seat):
+    import struct
+    with socket.socket(fileno=0) as client:
+        client.settimeout(2)
+        peer = client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+        if struct.unpack("3i", peer)[1] != account(seat).pw_uid:
+            return
+        try:
+            raw = client.makefile("rb").readline(8192)
+            if not raw.endswith(b"\n"):
+                raise ValueError
+            result = apply_settings(raw, seat)
+        except (OSError, ValueError, RecursionError, subprocess.SubprocessError, http.client.HTTPException):
+            result = "failed"
+        client.sendall(result.encode())
+
+
+def settings_client():
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(12)
+        client.connect(SETTINGS_PATH)
+        client.sendall(sys.stdin.buffer.read(8192) + b"\n")
+        result = client.makefile("rb").read(16)
+        if result != b"ok":
+            print("denied" if result == b"denied" else "failed")
+            sys.exit(1)
+
+
 def verify_installation():
     for path in (ROOT, *ROOT.rglob("*")):
         if path.is_symlink() or path.stat().st_uid != 0 or path.stat().st_mode & 0o022:
@@ -142,6 +280,8 @@ def configure(enable):
             sys.exit(f"Conflicting file: {path}")
     if not enable:
         GETTY.unlink(missing_ok=True)
+        if SETTINGS_SOCKET in FILES and SETTINGS_SOCKET.exists():
+            subprocess.run(["systemctl", "disable", "--now", SETTINGS_SOCKET.name], check=True)
         if UPDATE_PATH in FILES and UPDATE_PATH.exists():
             subprocess.run(["systemctl", "disable", "--now", UPDATE_PATH.name], check=True)
         if POLICY_SOCKET in FILES and POLICY_SOCKET.exists():
@@ -178,6 +318,8 @@ def configure(enable):
                 handle.write(content)
             path.chmod(0o644)
     units = [UNIT.name, "getty@tty1.service"]
+    if SETTINGS_SOCKET in FILES:
+        units.append(SETTINGS_SOCKET.name)
     if UPDATE_PATH in FILES:
         units.append(UPDATE_PATH.name)
     if POLICY_SOCKET in FILES:
@@ -220,6 +362,12 @@ def session():
 
 
 def main():
+    if sys.argv[1:] == ["settings-client"]:
+        settings_client()
+        return
+    if sys.argv[1:2] == ["settings-serve"] and len(sys.argv) == 3 and os.getuid() == 0:
+        serve_settings(sys.argv[2])
+        return
     if sys.argv[1:] in (["enable"], ["disable"]):
         configure(sys.argv[1] == "enable")
         return

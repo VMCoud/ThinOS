@@ -1,7 +1,9 @@
 """Local administrator pages and the shared startup draft."""
+import json
 import platform
 import re
 import socket
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QTimeZone
@@ -140,24 +142,59 @@ class Startup(Preferences):
             self.note.setText(self.note.text() + " 启动连接选项需返回管理员页面保存配置。")
 
 
-class Hostname(Controls):
-    def __init__(self):
-        super().__init__("设备名称")
+SETTINGS_SOCKET = Path("/run/thinos-settings.sock")
+
+
+class SystemControl(Controls):
+    def __init__(self, title, launcher):
+        super().__init__(title)
+        self.launcher = launcher
+
+    def change(self, action, value):
+        if SETTINGS_SOCKET.exists():
+            token = getattr(self.launcher, "admin", None)
+            if not token:
+                self.note.setText("请重新解锁管理员设置。")
+                return
+            script = Path(__file__).resolve().parents[1] / "deploy/kiosk.py"
+            self.run(sys.executable, ["-I", "-B", str(script), "settings-client"], self.applied,
+                     timeout=14000, data=json.dumps([token, action, value]).encode())
+            return
+        program, option = {"hostname": ("hostnamectl", "set-hostname"),
+                           "timezone": ("timedatectl", "set-timezone"),
+                           "ntp": ("timedatectl", "set-ntp")}[action]
+        self.run(program, [option, value], self.applied)
+
+    def applied(self, ok, output):
+        if ok:
+            self.refresh()
+        elif output.strip() == "denied":
+            self.note.setText("管理员授权已失效，请重新解锁。")
+        else:
+            self.note.setText("操作失败，请检查系统服务和授权。")
+
+
+class Hostname(SystemControl):
+    def __init__(self, launcher=None):
+        super().__init__("设备名称", launcher)
         self.name = QLineEdit(socket.gethostname())
         self.name.setMaxLength(63)
         self.actions(self.name, button("更改主机名", self.apply))
 
+    def refresh(self):
+        self.name.setText(socket.gethostname())
+
     def apply(self):
-        value = self.name.text().lower().strip()
-        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", value):
+        value = self.name.text().strip()
+        if not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", value):
             self.note.setText("请输入字母、数字和连字符，以字母或数字开头和结尾。")
             return
-        self.run("hostnamectl", ["set-hostname", value])
+        self.change("hostname", value)
 
 
-class DateTime(Controls):
-    def __init__(self):
-        super().__init__("日期与时间")
+class DateTime(SystemControl):
+    def __init__(self, launcher=None):
+        super().__init__("日期与时间", launcher)
         self.zone = QComboBox()
         self.zone.setEditable(True)
         self.zone.setInsertPolicy(QComboBox.NoInsert)
@@ -191,13 +228,7 @@ class DateTime(Controls):
         if self.zone.findText(zone) < 0:
             self.note.setText("请从列表选择有效时区。")
             return
-        self.run("timedatectl", ["set-timezone", zone], self.applied)
+        self.change("timezone", zone)
 
     def set_ntp(self):
-        self.run("timedatectl", ["set-ntp", "true" if self.ntp.isChecked() else "false"], self.applied)
-
-    def applied(self, ok, output):
-        if ok:
-            self.refresh()
-        else:
-            self.note.setText("操作失败，请检查系统时间服务和授权。")
+        self.change("ntp", "true" if self.ntp.isChecked() else "false")

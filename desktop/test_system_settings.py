@@ -1,4 +1,8 @@
+import gc
+import json
 import os
+from pathlib import Path
+import runpy
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -12,7 +16,52 @@ from input_devices import Keyboard
 from power import Power
 import system_preferences as prefs
 from maintenance import About, Maintenance
-from system_settings import Appearance, Startup
+from system_settings import Appearance, Startup, Hostname, DateTime
+
+
+class AuthorizationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.kiosk = runpy.run_path(str(Path(__file__).resolve().parents[1] / "deploy/kiosk.py"))
+
+    def test_reject_unsafe_operations(self):
+        command = self.kiosk["settings_command"]
+        for action, value in [("hostname", "-bad"), ("hostname", "host\nname"),
+                              ("timezone", "../etc/passwd"), ("timezone", "Etc/Invalid"),
+                              ("ntp", "on"), ("ntp", 1), ("reboot", "now")]:
+            with self.assertRaises(ValueError):
+                command(action, value)
+        self.assertEqual(command("ntp", "true")[-2:], ["set-ntp", "true"])
+        self.assertEqual(command("hostname", "desk-1")[-2:], ["set-hostname", "desk-1"])
+
+    def test_service_is_private_and_bounded(self):
+        units = self.kiosk["FILES"]
+        service = units[self.kiosk["SETTINGS_SERVICE"]]
+        listener = units[self.kiosk["SETTINGS_SOCKET"]]
+        self.assertIn("SocketUser=thinos-seat", listener)
+        self.assertIn("SocketMode=0600", listener)
+        self.assertIn("RuntimeMaxSec=12", service)
+        self.assertIn("ProtectSystem=strict", service)
+        self.assertIn("settings-serve thinos-seat", service)
+
+    def test_untrusted_server_never_receives_token(self):
+        admin = self.kiosk["settings_admin"]
+        with patch("http.client.HTTPConnection") as connection, patch("time.sleep"), \
+                patch.dict(admin.__globals__, trusted_connection=lambda sock, seat: False):
+            self.assertFalse(admin("session", "thinos"))
+            connection.return_value.request.assert_not_called()
+
+    def test_only_admin_can_write(self):
+        apply = self.kiosk["apply_settings"]
+        request = json.dumps(["test_session", "ntp", "false"])
+        with patch("subprocess.run") as run:
+            with patch.dict(apply.__globals__, settings_admin=lambda token, seat: False):
+                self.assertEqual(apply(request, "thinos"), "denied")
+                run.assert_not_called()
+            with patch.dict(apply.__globals__, settings_admin=lambda token, seat: True):
+                self.assertEqual(apply(request, "thinos"), "ok")
+                self.assertEqual(run.call_args.args[0][-2:], ["set-ntp", "false"])
+                self.assertNotIn("test_session", str(run.call_args))
 
 
 class SystemTests(unittest.TestCase):
@@ -34,6 +83,7 @@ class SystemTests(unittest.TestCase):
             if widget not in existing and widget.parent() is None:
                 widget.deleteLater()
         self.app.sendPostedEvents(None, QEvent.DeferredDelete)
+        gc.collect()
 
     def test_about_refresh_during_version_check(self):
         about = About()
@@ -42,6 +92,26 @@ class SystemTests(unittest.TestCase):
         about.refresh()
         about.process = None
         self.assertEqual(len(about.queue), 2)
+
+    def test_settings_use_admin_session_on_stdin(self):
+        from unittest.mock import Mock
+        owner = Mock(admin="test_session")
+        with patch("system_settings.SETTINGS_SOCKET") as path:
+            path.exists.return_value = True
+            host = Hostname(owner)
+            host.name.setText("desk-1")
+            host.apply()
+            args, options = host.run.call_args
+            self.assertNotIn("test_session", str(args))
+            self.assertEqual(json.loads(options["data"]), ["test_session", "hostname", "desk-1"])
+            page = DateTime(owner)
+            page.ntp.setChecked(True)
+            page.set_ntp()
+            self.assertEqual(json.loads(page.run.call_args.kwargs["data"]), ["test_session", "ntp", "true"])
+            owner.admin = None
+            page.run.reset_mock()
+            page.set_ntp()
+            page.run.assert_not_called()
 
     def test_keyboard_survives_reopen(self):
         keyboard = Keyboard()
