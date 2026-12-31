@@ -5,7 +5,7 @@ from time import monotonic
 import re
 
 from PySide6.QtCore import QProcess, QTimer, Signal
-from PySide6.QtWidgets import QComboBox, QLineEdit, QHBoxLayout
+from PySide6.QtWidgets import QComboBox, QLineEdit, QHBoxLayout, QSpinBox
 
 from settings import Controls
 from visual import button, label
@@ -201,6 +201,12 @@ class IPSettings(Controls):
         servers.addWidget(self.dns)
         servers.addWidget(self.secondary)
         self.form.addRow("DNS 服务器", servers)
+        self.route_metric = QSpinBox()
+        self.route_metric.setRange(-1, 2147483647)
+        self.route_metric.setSpecialValueText("自动")
+        self.route_metric.setValue(-1)
+        self.metric_editable = False
+        self.form.addRow("路由跃点数（越小越优先）", self.route_metric)
         self.mode.currentIndexChanged.connect(self.enable_fields)
         self.read = button("读取网卡", self.load)
         self.preview = button("试用 30 秒", self.start_trial, "primary")
@@ -214,6 +220,7 @@ class IPSettings(Controls):
         trial = bool(self.checkpoint)
         for item in self.fields:
             item.setEnabled(not trial)
+        self.route_metric.setEnabled(not trial and self.metric_editable)
         manual = self.mode.currentIndex() == 1
         for field in (self.address, self.mask, self.gateway):
             self.form.setRowVisible(field, manual)
@@ -269,6 +276,11 @@ class IPSettings(Controls):
                 return
             fields = dict(line.split(":", 1) for line in output.splitlines() if ":" in line)
             method = fields.get("ipv4.method")
+            value = fields.get("ipv4.route-metric", "-1")
+            self.route_metric.setValue(int(value) if value.isdecimal() and int(value) <= 2147483647 else -1)
+            self.metric_editable = value == "-1" or self.route_metric.value() >= 0
+            self.route_metric.setEnabled(self.metric_editable)
+            self.route_metric.setSpecialValueText("自动" if self.metric_editable else "保留原值")
             address = fields.get("ipv4.addresses", "")
             self.mode.setCurrentIndex(int(method == "manual"))
             ip, _, prefix = address.partition("/")
@@ -284,7 +296,7 @@ class IPSettings(Controls):
             self.preview.setEnabled(self.supported)
             self.run("nmcli", ["-t", "-e", "no", "-f", "IP4", "device", "show", item[0]], self.show_current)
 
-        self.run("nmcli", ["-t", "-f", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns",
+        self.run("nmcli", ["-t", "-f", "ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.route-metric",
                            "connection", "show", "uuid", item[1]], loaded)
 
     def show_current(self, ok, output):
@@ -319,6 +331,8 @@ class IPSettings(Controls):
                     raise ValueError
             dns = self.dns.text() + "," + self.secondary.text()
             self.values = settings_args(self.mode.currentIndex(), address, self.gateway.text().strip(), dns)
+            if self.metric_editable:
+                self.values += ["ipv4.route-metric", str(self.route_metric.value())]
         except ValueError:
             self.note.setText("请检查 IP 地址、子网掩码、网关和 DNS。")
             return

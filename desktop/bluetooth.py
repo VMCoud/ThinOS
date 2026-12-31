@@ -238,6 +238,9 @@ class Bluetooth(Controls):
             connected = "Connected: yes" in output
             blocked = "Blocked: yes" in output
             self.status.setText(("已配对" if paired else "未配对") + "  ·  " + ("已连接" if connected else "未连接"))
+            battery = re.search(r"Battery Percentage: .*?\((\d{1,3})\)", output)
+            if battery and int(battery[1]) <= 100:
+                self.status.setText(self.status.text() + f"  ·  电量 {battery[1]}%")
             self.status.setProperty("connected", connected)
             self.status.style().unpolish(self.status)
             self.status.style().polish(self.status)

@@ -4,7 +4,7 @@ LABELS = {
     "wifi": "连接 Wi-Fi", "network": "管理网络、网卡和 IP",
     "audio": "扬声器和音量", "microphone": "麦克风",
     "display": "显示设置", "bluetooth": "蓝牙",
-    "input": "鼠标和键盘", "idle": "自动息屏",
+    "input": "鼠标和键盘", "idle": "自动息屏与保持唤醒",
     "shutdown": "关机", "reboot": "重启", "suspend": "挂起", "hibernate": "休眠",
 }
 DEFAULTS = {key: key in {"wifi", "audio", "microphone", "display", "shutdown", "reboot"}

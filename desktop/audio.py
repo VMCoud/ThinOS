@@ -175,7 +175,15 @@ class Mixer(Controls):
     def choose(self):
         self.stop_meter()
         self.delay.stop()
-        self.run("pactl", ["set-default-" + self.kind, self.selector.currentData()], self.written)
+        from system_preferences import remember
+        target = self.selector.currentData()
+
+        def selected(ok, output):
+            if ok:
+                remember(self, **{self.kind: target})
+            self.written(ok, output)
+
+        self.run("pactl", ["set-default-" + self.kind, target], selected)
 
     def changed(self, value):
         self.level.setText(f"{value}%")

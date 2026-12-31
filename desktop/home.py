@@ -148,6 +148,12 @@ class Home(QWidget):
     def capacity(self):
         return self.columns * self.rows
 
+    def configure_clock(self, prefs):
+        self.clock.setProperty("seconds", prefs.get("seconds", False))
+        self.clock.setProperty("twelve", prefs.get("twelve", False))
+        self.clock.setVisible(prefs.get("clock", True))
+        self.clock.tick()
+
     def reflow(self, target=None, force=False):
         columns = min(max(1, len(self.profiles)), 4 if self.width() >= 1260 else 3)
         rows = 2 if len(self.profiles) > columns else 1

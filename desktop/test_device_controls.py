@@ -69,7 +69,7 @@ class DeviceControlsTest(unittest.TestCase):
         panel = DevicePanel(owner, draft={})
         panel.open()
         self.addCleanup(panel.reject)
-        self.assertEqual(panel.nav.count(), 16)
+        self.assertEqual(panel.nav.count(), 24)
         self.assertFalse(panel.mask().isEmpty())
         self.assertFalse(panel.mask().contains(panel.rect().topLeft()))
         for light in (True, False):
@@ -95,7 +95,7 @@ class DeviceControlsTest(unittest.TestCase):
         panel.open()
         self.addCleanup(panel.deleteLater)
         self.addCleanup(panel.reject)
-        self.assertEqual(panel.nav.count(), 15)
+        self.assertEqual(panel.nav.count(), 23)
         self.assertIsNone(panel.findChild(PhoneSettings))
         for index in range(panel.nav.count()):
             panel.nav.setCurrentRow(index)
@@ -131,7 +131,17 @@ class DeviceControlsTest(unittest.TestCase):
         page.mask.setText("255.255.255.0")
         page.start_trial()
         self.assertEqual(page.values[3], "10.0.0.8/24")
-        self.assertEqual(page.values[-3], "1.1.1.1,8.8.8.8,9.9.9.9")
+        self.assertEqual(page.values[page.values.index("ipv4.dns") + 1], "1.1.1.1,8.8.8.8,9.9.9.9")
+        self.assertEqual(page.values[-2:], ["ipv4.route-metric", "-1"])
+
+    def test_preserve_large_metric_when_switching_mode(self):
+        page = IPSettings()
+        self.addCleanup(page.deleteLater)
+        page.adapters.addItem("eth0", ("eth0", UID, PATH))
+        self.run_command.call_args.args[3](True, "ipv4.method:manual\nipv4.route-metric:3000000000")
+        page.mode.setCurrentIndex(0)
+        page.start_trial()
+        self.assertNotIn("ipv4.route-metric", page.values)
 
     def test_static_address_round_trip(self):
         page = IPSettings()

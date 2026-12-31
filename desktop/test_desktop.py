@@ -111,6 +111,11 @@ def application():
 
 
 class LauncherTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, THINOS_PREFS_DIR=directory))
+
     @classmethod
     def setUpClass(cls):
         cls.app = application()
@@ -396,6 +401,28 @@ class LauncherTests(unittest.TestCase):
         editor = self.unlock()
         self.assertLessEqual(editor.items.sizeHintForRow(0), 40)
         self.assertTrue(editor.rect().contains(editor.content.geometry()))
+
+    def test_system_preferences_and_shared_draft(self):
+        from system_settings import Startup
+        import system_preferences as prefs
+        prefs.write({"theme": "dark", "twelve": True, "seconds": True, "lock": 60})
+        w = self.show()
+        self.assertFalse(w.property("light"))
+        self.assertEqual(w.idle_seconds, 60)
+        self.assertEqual(w.home.clock.value.count(":"), 2)
+        editor = self.unlock()
+        editor.device_button.click()
+        panel = editor.device_panel
+        page = panel.findChild(Startup)
+        page.default.setCurrentIndex(2)
+        page.auto.setChecked(True)
+        page.delay.setCurrentIndex(3)
+        page.apply()
+        self.assertEqual(editor.draft["defaultId"], editor.default.itemData(2))
+        self.assertEqual(editor.draft["delay"], 10)
+        self.assertTrue(editor.draft["autoConnect"])
+        self.assertFalse(w.data["autoConnect"])
+        panel.reject()
 
     def test_theme_and_device_access(self):
         from device import DevicePanel

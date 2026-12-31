@@ -5,7 +5,8 @@ from shutil import which
 from PySide6.QtCore import QProcess, QProcessEnvironment, QSize, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtNetwork import QNetworkInterface
-from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QListWidget,
+from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
 from camera import Camera
@@ -23,6 +24,8 @@ from display import Layout
 from input_devices import Keyboard, Mouse
 from network import IPSettings, Wired, Wireless
 from power import ACTIONS, Power
+from maintenance import About, Disk, Maintenance
+from system_settings import Accessibility, Appearance, DateTime, General, Hostname, Startup
 
 from visual import Sheet, WindowDot, button, device_icon, label
 from settings import Controls, DisplayRow, NetworkRow, PerformanceDialog
@@ -57,6 +60,13 @@ def volume_percent(tool, output):
     raise ValueError("无法解析输出音量")
 
 
+GROUPS = {
+    "系统": ("本机概览", "通用", "外观", "桌面与启动", "日期与时间", "辅助功能", "关于本机"),
+    "连接与设备": ("网络", "蓝牙", "声音", "显示", "鼠标和键盘", "电源", "外部设备", "摄像头", "打印机", "USB 管理"),
+    "管理与维护": ("存储空间", "系统维护", "硬件信息", "性能监控", "用户权限", "安全策略", "集中管理"),
+}
+
+
 class DevicePanel(Sheet):
     def __init__(self, parent, *, draft=None, policy=None, reconnect=None):
         flags = Qt.Dialog | Qt.FramelessWindowHint
@@ -81,7 +91,7 @@ class DevicePanel(Sheet):
         root.setSpacing(0)
         sidebar = QFrame()
         sidebar.setObjectName("deviceSidebar")
-        sidebar.setFixedWidth(196)
+        sidebar.setFixedWidth(208)
         rail = QVBoxLayout(sidebar)
         rail.setContentsMargins(10, 0, 10, 10)
         rail.setSpacing(0)
@@ -93,6 +103,20 @@ class DevicePanel(Sheet):
         heading.setFixedHeight(60)
         title_row.addWidget(heading, 1)
         rail.addLayout(title_row)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("搜索设置")
+        self.search.setAccessibleName("搜索设置")
+        self.search.setClearButtonEnabled(True)
+        rail.addWidget(self.search)
+        rail.addSpacing(6)
+        self.category = QComboBox()
+        self.category.setAccessibleName("设置分组")
+        self.category.addItem("全部设置")
+        rail.addWidget(self.category)
+        rail.addSpacing(6)
+        self.empty = label("未找到匹配的设置", "muted")
+        self.empty.hide()
+        rail.addWidget(self.empty)
         self.nav = QListWidget()
         self.nav.setObjectName("deviceNav")
         self.nav.setIconSize(QSize(22, 22))
@@ -129,6 +153,15 @@ class DevicePanel(Sheet):
         details.addWidget(self.info)
         if self.output:
             self.volume(self.group(overview))
+        launcher = parent.window() if parent else None
+        if not hasattr(launcher, "apply_preferences"):
+            launcher = None
+        if self.admin:
+            self.page("通用", Hostname(), General(launcher))
+            self.page("外观", Appearance(launcher))
+            self.page("桌面与启动", Startup(launcher, parent, draft))
+            self.page("日期与时间", DateTime())
+            self.page("辅助功能", Accessibility(launcher))
         if allowed["network"] or allowed["wifi"]:
             sections = []
             if allowed["network"]:
@@ -160,6 +193,10 @@ class DevicePanel(Sheet):
                 ("hardware", "硬件信息", Hardware), ("monitor", "性能监控", Monitor)):
             if self.admin or access.get(key):
                 self.page(title, factory())
+        if self.admin:
+            self.page("存储空间", Disk())
+            self.page("系统维护", Maintenance(launcher, draft))
+            self.page("关于本机", About())
         if self.admin and draft is not None:
             self.security = Security(draft)
             self.page("安全策略", self.security)
@@ -179,11 +216,37 @@ class DevicePanel(Sheet):
         self.nav.currentTextChanged.connect(self.page_title.setText)
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.pages.currentChanged.connect(self.refresh)
+        for index in range(self.nav.count()):
+            self.index_page(index)
+        titles = {self.nav.item(i).text() for i in range(self.nav.count())}
+        for group, names in GROUPS.items():
+            if titles.intersection(names):
+                self.category.addItem(group)
+        self.category.setVisible(self.category.count() > 2)
+        self.search.setVisible(len(titles) > 1)
+        self.search.textChanged.connect(self.filter_pages)
+        self.category.currentIndexChanged.connect(self.filter_pages)
         self.nav.setCurrentRow(0)
         self.refresh()
         self.poll = QTimer(self)
         self.poll.timeout.connect(self.poll_audio)
         self.poll.start(5000)
+
+    def filter_pages(self):
+        query = self.search.text().strip().casefold()
+        section = GROUPS.get(self.category.currentText())
+        matches = []
+        for index in range(self.nav.count()):
+            item = self.nav.item(index)
+            visible = (not section or item.text() in section) and query in item.data(Qt.UserRole)
+            item.setHidden(not visible)
+            if visible:
+                matches.append(index)
+        self.empty.setVisible(not matches)
+        if matches:
+            if self.nav.currentRow() not in matches:
+                self.nav.setCurrentRow(matches[0])
+            self.nav.scrollToItem(self.nav.currentItem())
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -225,6 +288,17 @@ class DevicePanel(Sheet):
         index = self.pages.addWidget(scroll)
         self.update_pages[index] = [w for w in widgets if hasattr(w, "refresh")]
         return layout
+
+    def index_page(self, index):
+        page = self.pages.widget(index).widget()
+        terms = [self.nav.item(index).text()]
+        for field in page.findChildren(QWidget):
+            if isinstance(field, QLineEdit):
+                terms.append(field.placeholderText())
+            elif isinstance(field, (QLabel, QAbstractButton)):
+                terms.append(field.text())
+            terms.append(field.accessibleName())
+        self.nav.item(index).setData(Qt.UserRole, " ".join(terms).casefold())
 
     def policy_page(self, draft):
         layout = self.group(self.page("用户权限"))

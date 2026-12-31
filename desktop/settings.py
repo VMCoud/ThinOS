@@ -243,7 +243,7 @@ class SettingRow(QWidget):
         layout.addWidget(self.note)
         self.refresh()
 
-    def refresh(self, message=""):
+    def refresh(self, message="", after=None):
         if self.process:
             return
         self.combo.clear()
@@ -260,6 +260,8 @@ class SettingRow(QWidget):
                 self.combo.addItem(name, item)
             self.apply.setEnabled(self.combo.count() > 0)
             self.note.setText(message or (self.hint if self.combo.count() else "没有可用选项"))
+            if after:
+                after(output)
 
         self.run(self.query, loaded)
 
@@ -316,7 +318,7 @@ class NetworkRow(SettingRow):
 
 
 class DisplayRow(SettingRow):
-    hint = "仅本次会话有效。切换后请在 15 秒内确认。"
+    hint = "切换后请在 15 秒内确认，保留的设置将在相同显示器布局下恢复。"
 
     def __init__(self):
         self.previous = None
@@ -326,9 +328,9 @@ class DisplayRow(SettingRow):
         super().__init__("显示", "试用模式", "xrandr", ["--query"], modes)
         self.confirm.setParent(self)
 
-    def refresh(self, message=""):
+    def refresh(self, message="", after=None):
         if self.previous is None:
-            super().refresh(message)
+            super().refresh(message, after)
 
     def change(self):
         if self.process:
@@ -337,13 +339,24 @@ class DisplayRow(SettingRow):
             self.confirm.stop()
             self.previous = None
             self.apply.setText("试用模式")
-            self.refresh("已保留当前显示模式。")
+            self.refresh(after=self.capture_mode)
             return
         mode, old = self.combo.currentData()
         if mode == old:
             self.note.setText("已是当前显示模式。")
             return
         self.preview(display_args(mode), display_args(old))
+
+    def capture_mode(self, query):
+        from system_preferences import snapshot, remember
+
+        def captured(success, verbose):
+            screens = snapshot(query, verbose) if success else {}
+            saved = screens and remember(self, screens=screens)
+            self.apply.setEnabled(self.combo.count() > 0)
+            self.note.setText("已保存显示设置。" if saved else "已应用，无法保存显示设置。")
+
+        self.run(["--verbose"], captured)
 
     def preview(self, args, restore):
         self.previous = restore

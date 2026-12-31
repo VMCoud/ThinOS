@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox, QSlider
 
 from settings import Controls
+from system_preferences import read, remember
 from visual import button, label
 
 
@@ -77,13 +78,18 @@ class Mouse(Controls):
             values = ["1", "0"] if self.adaptive.isChecked() else ["0", "1"]
             pending.append(("Accel Profile Enabled", *values, *(["0"] if len(self.profiles) == 3 else [])))
 
+        saved = {"name": self.pointer.currentText(), "properties": {k: v for k, *v in pending}}
+        ident = self.pointer.currentData()
+
         def apply_next(ok, _):
             if ok and pending:
                 name, *values = pending.pop(0)
-                self.run("xinput", ["set-prop", self.pointer.currentData(), "libinput " + name, *values],
+                self.run("xinput", ["set-prop", ident, "libinput " + name, *values],
                          apply_next)
             elif not ok:
                 self.note.setText("部分选项可能已生效，请刷新核对。")
+            elif saved["properties"]:
+                remember(self, mouse=saved)
 
         apply_next(True, "")
 
@@ -97,14 +103,34 @@ class Keyboard(Controls):
             self.layout_code.addItem(name, code)
         self.actions(self.layout_code, button("应用布局", self.set_layout))
         self.rate = QComboBox()
-        for name, values in (("慢速", ["650", "15"]), ("标准", ["500", "30"]), ("快速", ["300", "45"])):
-            self.rate.addItem(name, values)
+        prefs = read()
+        self.layout_code.setCurrentIndex(self.layout_code.findData(prefs.get("layout", "us")))
+        for speed in (15, 30, 45):
+            self.rate.addItem(f"每秒 {speed} 次", speed)
+        self.rate.setCurrentIndex(self.rate.findData(prefs.get("rate", 30)))
+        self.delay = QComboBox()
+        for delay in (250, 300, 500, 650, 750, 1000):
+            self.delay.addItem(f"{delay} 毫秒", delay)
+        self.delay.setCurrentIndex(self.delay.findData(prefs.get("delay", 500)))
+        self.form.addRow("按键重复延迟", self.delay)
         self.actions(self.rate, button("应用重复速度", self.set_rate))
-        self.actions(button("开启数字锁定", lambda: self.run("numlockx", ["on"])),
-                     button("关闭数字锁定", lambda: self.run("numlockx", ["off"])))
+        self.numlock = QComboBox()
+        self.numlock.addItem("开启", "on")
+        self.numlock.addItem("关闭", "off")
+        self.numlock.setCurrentIndex(self.numlock.findData(prefs.get("numlock")))
+        self.numlock.setPlaceholderText("跟随系统")
+        self.actions(self.numlock, button("应用开机数字锁定", self.set_numlock))
+
+    def set_numlock(self):
+        value = self.numlock.currentData()
+        if value:
+            self.run("numlockx", [value], lambda ok, _: ok and remember(self, numlock=value))
 
     def set_layout(self):
-        self.run("setxkbmap", ["-layout", self.layout_code.currentData()])
+        code = self.layout_code.currentData()
+        self.run("setxkbmap", ["-layout", code], lambda ok, _: ok and remember(self, layout=code))
 
     def set_rate(self):
-        self.run("xset", ["r", "rate", *self.rate.currentData()])
+        rate, delay = self.rate.currentData(), self.delay.currentData()
+        self.run("xset", ["r", "rate", str(delay), str(rate)],
+                 lambda ok, _: ok and remember(self, rate=rate, delay=delay))

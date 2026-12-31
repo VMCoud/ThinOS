@@ -199,6 +199,9 @@ def configure(own_display):
             match = re.search(rb"dimensions:\s+(\d+)x(\d+)", info.stdout)
             if match:
                 size = size_for_screen(*map(int, match.groups()))
+        import runpy
+        prefs = runpy.run_path(str(Path(__file__).with_name("system_preferences.py")))["read"]()
+        size = prefs.get("cursor") or size
         revision = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
         cache = Path.home() / ".cache/thinos/cursors"
         base = cache / f"{revision}-{size}"

@@ -8,7 +8,9 @@ from time import monotonic
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QEvent, QProcess, QTime, Qt, QTimer
+import system_preferences as prefs
+from power import Energy
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
@@ -103,6 +105,10 @@ class Launcher(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(250)
         QApplication.instance().installEventFilter(self)
+        self.apply_preferences()
+        self.schedule = QTimer(self)
+        self.schedule.timeout.connect(self.scheduled_theme)
+        self.schedule.start(15000)
         self.poll()
 
     def bind_session(self, handler):
@@ -216,6 +222,38 @@ class Launcher(QWidget):
 
     def toggle_theme(self):
         light = not self.property("light")
+        try:
+            prefs.write(prefs.read() | {"theme": "light" if light else "dark"})
+        except OSError:
+            self.home.message("暂时无法保存外观设置")
+        self.theme = "light" if light else "dark"
+        self.show_theme(light)
+
+    def apply_preferences(self):
+        values = prefs.read()
+        self.idle_seconds = values.get("lock", IDLE_SECONDS)
+        if self.editor:
+            self.deadline = monotonic() + self.idle_seconds
+        self.home.configure_clock(values)
+        self.theme = values.get("theme", "light")
+        app = QApplication.instance()
+        app.setProperty("accent", values.get("accent", "blue"))
+        app.setProperty("contrast", values.get("contrast", False))
+        app.setProperty("textSize", values.get("font", 15))
+        app.setProperty("wallpaper", values.get("wallpaper", "waves"))
+        app.setProperty("motion", values.get("motion", False))
+        self.backdrop_key = None
+        self.show_theme(self.daylight() if self.theme == "auto" else self.theme == "light")
+
+    @staticmethod
+    def daylight():
+        return 7 <= QTime.currentTime().hour() < 19
+
+    def scheduled_theme(self):
+        if self.theme == "auto" and self.property("light") != self.daylight():
+            self.show_theme(self.daylight())
+
+    def show_theme(self, light):
         self.setProperty("light", light)
         set_theme(QApplication.instance(), light)
         for bar in self.findChildren(SessionToolbar):
@@ -239,6 +277,8 @@ class Launcher(QWidget):
 
     def eventFilter(self, obj, event):
         kind = event.type()
+        if kind == QEvent.Show and isinstance(obj, SessionToolbar) and hasattr(obj, "slide"):
+            obj.slide.setDuration(0 if QApplication.instance().property("motion") else 190)
         if kind in (QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.TouchBegin,
                     QEvent.Type.Wheel):
             self.first = False
@@ -248,7 +288,7 @@ class Launcher(QWidget):
                 if monotonic() >= self.deadline:
                     self.lock("管理已超时，已锁定")
                     return True
-                self.deadline = monotonic() + IDLE_SECONDS
+                self.deadline = monotonic() + self.idle_seconds
         if kind == QEvent.Type.KeyPress and not QApplication.activeModalWidget():
             if event.key() == Qt.Key.Key_Escape:
                 self.cancel()
@@ -397,7 +437,7 @@ class Launcher(QWidget):
                 data = result["config"]
                 self.sync(data)
                 self.admin = result["session"]
-                self.deadline = monotonic() + IDLE_SECONDS
+                self.deadline = monotonic() + self.idle_seconds
                 self.editor = Editor()
                 self.editor.saveRequested.connect(self.save)
                 self.editor.reloadRequested.connect(self.reload)
@@ -583,6 +623,11 @@ def main():
     app = QApplication([sys.argv[0]])
     apply_style(app)
     window = Launcher(viewer, args.url, Session, args.windowed)
+    if not args.windowed and app.platformName() == "xcb":
+        window.energy = Energy(window)
+        window.restore = QProcess(window)
+        window.restore.setProcessChannelMode(QProcess.ForwardedChannels)
+        window.restore.start(sys.executable, ["-I", "-B", prefs.__file__])
     try:
         seat = args.viewer_file.with_name("seat.token").read_text(encoding="ascii").strip()
     except (OSError, UnicodeError):

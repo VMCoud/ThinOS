@@ -2,7 +2,7 @@
 import re
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QComboBox, QSlider
+from PySide6.QtWidgets import QCheckBox, QComboBox, QSlider
 
 from settings import Controls, DisplayRow
 from visual import button, label
@@ -41,6 +41,8 @@ class Layout(Controls):
         self.form.addRow("显示器", self.screen)
         self.form.addRow("方向", self.rotation)
         self.form.addRow("位置", self.location)
+        self.primary = QCheckBox("设为主显示器")
+        self.form.addRow(self.primary)
         self.actions(label("软件亮度"), self.brightness, self.level)
         self.actions(button("读取布局", self.refresh), button("试用布局", self.preview))
         self.screen.currentTextChanged.connect(self.select)
@@ -52,6 +54,8 @@ class Layout(Controls):
     def loaded(self, ok, output):
         self.screen.clear()
         self.screens = dict(outputs(output)) if ok else {}
+        primary = re.search(r"^([\w.-]+) connected primary ", output, re.M)
+        self.original = primary[1] if primary else None
         self.screen.addItems(list(self.screens))
         if ok:
             self.note.setText("试用后请在上方确认保留。" if self.screens else "没有活动显示器。")
@@ -61,6 +65,8 @@ class Layout(Controls):
         if not name:
             return
         _, rotation, brightness = self.screens[name]
+        self.primary.setChecked(name == self.original)
+        self.primary.setEnabled(name != self.original)
         self.rotation.setCurrentIndex(self.rotation.findData(rotation))
         self.brightness.setEnabled(brightness is not None)
         self.brightness.setValue(round(float(brightness or 1) * 100))
@@ -79,8 +85,14 @@ class Layout(Controls):
             return
         args = ["--output", name, "--rotate", self.rotation.currentData(), *self.location.currentData()]
         restore = []
+        if self.primary.isChecked() and name != self.original:
+            args.append("--primary")
+            if not self.original:
+                restore.append("--noprimary")
         for screen, (position, rotation, brightness) in self.screens.items():
             restore.extend(["--output", screen, "--pos", position, "--rotate", rotation])
+            if screen == self.original:
+                restore.append("--primary")
             if screen == name and brightness:
                 args.extend(["--brightness", str(self.brightness.value() / 100)])
                 restore.extend(["--brightness", brightness])

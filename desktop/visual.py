@@ -6,7 +6,7 @@ from string import Template
 
 from PySide6.QtCore import QDateTime, QLocale, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter, QPainterPath,
+    QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QLinearGradient, QPainter, QPainterPath,
     QPalette, QPen, QPixmap, QPolygonF, QRegion,
 )
 from PySide6.QtWidgets import QDialog, QLabel, QProxyStyle, QPushButton, QStyle, QWidget
@@ -34,8 +34,23 @@ DARK = dict(
 )
 
 
+ACCENTS = {"purple": ("#7832af", "#d5a3ff"), "green": ("#087048", "#76e8b3"),
+           "orange": ("#a4440a", "#ffb26e")}
+
+
 def colors(light):
-    return LIGHT if light else DARK
+    theme = (LIGHT if light else DARK).copy()
+    app = QGuiApplication.instance()
+    accent = app.property("accent") if app else None
+    if accent in ACCENTS:
+        day, night = ACCENTS[accent]
+        color = day if light else night
+        theme.update(accent=color, focus=color, selected=day,
+                     pressed=QColor(day).lighter(260).name() if light else QColor(day).darker(155).name())
+    if app and app.property("contrast"):
+        theme.update(ink="#000000" if light else "#ffffff", muted="#333333" if light else "#eeeeee",
+                     rule="#666666" if light else "#aaaaaa", border="#515151" if light else "#cccccc")
+    return theme
 
 
 CONTROLS = Template("""
@@ -192,10 +207,6 @@ QFrame#deviceFooter { background: $glass; border-top: 1px solid $rule; }
 QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: $disabled; }
 QToolTip { background: $panel; border: 1px solid $border; color: $ink; font-size: 13px; padding: 5px 8px; }
 """)
-STYLE = CONTROLS.substitute(LIGHT)
-DARK_STYLE = CONTROLS.substitute(DARK)
-
-
 class Sheet(QDialog):
     """Clip native dialog windows even on displays without compositing."""
 
@@ -243,7 +254,7 @@ class DesktopStyle(QProxyStyle):
             return super().drawPrimitive(element, option, painter, widget)
         checked = bool(option.state & QStyle.State_On)
         theme = colors(option.palette.windowText().color().lightness() < 128)
-        track = "#007aff" if checked else theme["track"]
+        track = theme["selected"] if checked else theme["track"]
         bounds = QRectF(option.rect)
         radius = bounds.height() / 2
         center = bounds.right() - radius if checked else bounds.left() + radius
@@ -282,7 +293,12 @@ def set_theme(app, light):
     palette.setColor(QPalette.HighlightedText, QColor("white"))
     palette.setColor(QPalette.PlaceholderText, QColor(theme["muted"]))
     app.setPalette(palette)
-    app.setStyleSheet(STYLE if light else DARK_STYLE)
+    size = app.property("textSize") or 15
+    css = CONTROLS.substitute(theme)
+    if size != 15:
+        import re
+        css = re.sub(r"font-size: (1[345])px", lambda m: f"font-size: {int(m[1]) + size - 15}px", css)
+    app.setStyleSheet(css)
 
 
 def label(text="", role=""):
@@ -368,6 +384,8 @@ def icon(kind, color="#3285dc"):
 
 
 DEVICE_TINTS = {
+    "通用": "#717682", "外观": "#8758db", "日期与时间": "#2482d9", "桌面与启动": "#2a8ee8",
+    "辅助功能": "#137bf3", "存储空间": "#818795", "系统维护": "#da7825", "关于本机": "#5a6980",
     "本机概览": "#697787", "网络": "#087df2", "声音": "#ed4261", "显示": "#326bea",
     "蓝牙": "#1479f3", "鼠标和键盘": "#687484", "电源": "#20a958", "外部设备": "#8061da",
     "USB 管理": "#e78013", "打印机": "#647689", "摄像头": "#17a969", "硬件信息": "#667588",
@@ -390,7 +408,35 @@ def device_icon(title):
         p.drawRoundedRect(QRectF(0, 0, 24, 24), 5.5, 5.5)
         p.setBrush(Qt.NoBrush)
         p.setPen(stroke("#ffffff", 1.65))
-        if title == "本机概览":
+        if title == "日期与时间":
+            p.drawEllipse(QPointF(12, 12), 8, 8)
+            p.drawPolyline(poly([(12, 6), (12, 12), (16, 14)]))
+        elif title == "外观":
+            p.drawEllipse(QPointF(12, 12), 8, 8)
+            p.setBrush(QColor("white"))
+            p.drawPie(QRectF(4, 4, 16, 16), 90*16, 180*16)
+        elif title == "辅助功能":
+            p.drawEllipse(QPointF(12, 6), 2, 2)
+            p.drawLine(5, 9, 19, 9)
+            p.drawLine(12, 9, 12, 13)
+            p.drawPolyline(poly([(8, 20), (12, 13), (16, 20)]))
+        elif title == "存储空间":
+            for y in (5, 13):
+                p.drawRoundedRect(QRectF(4, y, 16, 6), 2, 2)
+                p.drawPoint(QPointF(16, y + 3))
+        elif title == "桌面与启动":
+            p.drawRoundedRect(QRectF(4, 5, 16, 12), 2, 2)
+            p.drawLine(9, 20, 15, 20)
+            p.drawPolygon(poly([(11, 9), (14, 11), (11, 13)]))
+        elif title in ("通用", "系统维护"):
+            p.translate(12, 12)
+            p.drawEllipse(QPointF(0, 0), 5.5, 5.5)
+            for _ in range(8):
+                p.drawLine(0, 6, 0, 8)
+                p.rotate(45)
+            if title == "系统维护":
+                p.drawPolyline(poly([(-3, 0), (-1, 2), (3, -2)]))
+        elif title in ("本机概览", "关于本机"):
             p.drawEllipse(QPointF(12, 12), 7.4, 7.4)
             p.drawPoint(QPointF(12, 8))
             p.drawLine(12, 11, 12, 16)
@@ -558,10 +604,19 @@ def background(size, dpr, home, light=True):
         if not home:
             p.setOpacity(.23)
         sky = QLinearGradient(0, 0, 1280, 900)
+        wallpaper = QGuiApplication.instance().property("wallpaper")
+        if wallpaper == "plain":
+            return pic
         stops = ("#94dcff", "#e3e4ff", "#ffd6bd") if light else ("#133c6a", "#261e53", "#521e45")
+        if wallpaper == "ocean":
+            stops = ("#bdeaff", "#94dadf", "#689cdf") if light else ("#081b35", "#114851", "#104278")
+        elif wallpaper == "dusk":
+            stops = ("#efceff", "#ffd7bb", "#e19bad") if light else ("#301838", "#562350", "#763737")
         for t, color in zip((0, .52, 1), stops):
             sky.setColorAt(t, QColor(color))
         p.fillRect(QRectF(0, 0, 1440, 900), sky)
+        if wallpaper in ("ocean", "dusk"):
+            return pic
         # Each ridge sweeps from the left edge to the right.
         ridges = [
             ((610, 510, 980, 830, 145, 1440, 48), "#ffc7e4", "#ff7954", "#642057", "#c54439"),
@@ -600,7 +655,12 @@ class Clock(QWidget):
 
     def tick(self):
         now = QDateTime.currentDateTime()
-        value = now.toString("HH:mm")
+        pattern = "h:mm" if self.property("twelve") else "HH:mm"
+        if self.property("seconds"):
+            pattern += ":ss"
+        if self.property("twelve"):
+            pattern += " AP"
+        value = now.toString(pattern)
         date = self.locale_cn.toString(now.date(), "M月d日  dddd")
         if (value, date) != (self.value, getattr(self, "date", "")):
             self.value, self.date = value, date
@@ -611,6 +671,7 @@ class Clock(QWidget):
         with QPainter(self) as p:
             h, w = self.height(), self.width()
             scale = min(1.42, max(.84, h/240))
+            scale = min(scale, w / max(1, len(self.value) * 65))
             p.setFont(font(92*scale, QFont.Weight.Medium))
             p.setPen(self.palette().windowText().color())
             p.drawText(QRectF(0, h*.5 - 41*scale, w, 110*scale), CENTER, self.value)
