@@ -125,6 +125,10 @@ def run(root, exe, stack, operations=None):
         assert nav.evaluate_all("buttons => buttons.every(b => b.scrollWidth <= b.clientWidth)")
         nav.last.click()
         assert nav.last.get_attribute("aria-current") == "page"
+        assert nav.last.evaluate("""el => {
+            const rect = el.getBoundingClientRect()
+            return rect.left >= 0 && rect.right <= innerWidth && el.scrollWidth <= el.clientWidth
+        }""")
         nav.first.click()
         page.locator(".heading .theme-toggle").click()
     page.set_viewport_size(dict(width=1280, height=720))

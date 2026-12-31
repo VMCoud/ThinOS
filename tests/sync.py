@@ -37,6 +37,10 @@ def check_theme(page, surface, mode):
     assert panel.evaluate("el => getComputedStyle(el).backgroundColor") == expected
     assert panel.evaluate("el => getComputedStyle(el).colorScheme") == mode
     assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
+    assert panel.locator("input.switch:visible").evaluate_all("""switches => switches.every(el => {
+        const thumb = getComputedStyle(el, '::before')
+        return el.clientHeight >= parseFloat(thumb.height) && el.clientWidth >= parseFloat(thumb.width)
+    })""")
     assert panel.locator("button:visible").evaluate_all(
         "buttons => buttons.every(b => b.scrollWidth <= b.clientWidth)")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -175,6 +179,16 @@ def run(state, port, browser, admin):
         for action in ("添加桌面", "编辑", "删除"):
             page.get_by_role("button", name=action, exact=True).click()
             check_theme(page, "dialog", mode)
+            if action == "添加桌面":
+                name = page.locator("#name")
+                name.focus()
+                name.hover()
+                border = "el => getComputedStyle(el).borderTopColor"
+                assert name.evaluate(border) == ("rgb(0, 122, 255)" if mode == "light" else "rgb(85, 170, 255)")
+                page.get_by_role("button", name="保存桌面", exact=True).click()
+                page.locator('#name[aria-invalid="true"]').wait_for()
+                name.hover()
+                assert name.evaluate(border) == ("rgb(187, 37, 32)" if mode == "light" else "rgb(255, 147, 141)")
             if action == "编辑":
                 assert page.input_value("#name") == profile["name"]
                 page.locator("dialog .redirect summary").click()

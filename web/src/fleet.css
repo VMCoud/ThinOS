@@ -2,11 +2,13 @@
 .fleet aside { padding: 18px 12px; border-right: 1px solid var(--rule); display: flex; flex-direction: column; gap: 18px }
 .fleet .brand { padding-left: 14px }
 .fleet aside button { width: 100%; color: var(--muted); background: transparent; justify-content: flex-start; gap: 10px; margin-bottom: 2px; padding-inline: 10px; min-height: 36px }
-.fleet aside button:hover, .fleet aside button.active { background: var(--hover); color: var(--text) }
+.fleet aside button:hover { background: var(--hover); color: var(--text) }
 .fleet aside button.active {
   color: white;
-  background: #0066d6;
-  box-shadow: 0 2px 6px #0066d629, inset 0 1px #ffffff24;
+  background: linear-gradient(var(--button-top), var(--blue));
+  border-color: var(--button-hover);
+  font-weight: 600;
+  box-shadow: 0 2px 5px var(--shadow), inset 0 1px #ffffff24;
 }
 .fleet aside > button svg { color: var(--accent) }
 @media (min-width: 981px) {
@@ -33,7 +35,7 @@
 .fleet-grid { grid-template-columns: repeat(2,minmax(0,1fr)); overflow-wrap: anywhere }
 .fleet section > .fleet-grid { margin: 20px 0 }
 .fleet .metrics button { padding: clamp(12px, 1.4vw, 22px); display: grid; justify-content: start; text-align: left }
-.fleet .metrics button:hover { border-color: var(--blue) }
+.fleet .metrics button:hover { border-color: var(--focus); box-shadow: 0 3px 12px var(--shadow) }
 .fleet strong { font-size: 32px; font-weight: 600; font-variant-numeric: tabular-nums }
 .fleet .metrics button:nth-child(2), .fleet [data-state="done"], .fleet [data-state="在线"] { color: var(--success) }
 .fleet b { color: var(--accent); font-weight: 500 }
@@ -43,8 +45,8 @@
 .fleet th, .fleet td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule) }
 .fleet th { color: var(--muted); font-size: 13px; font-weight: 500; background: var(--field) }
 .fleet tbody tr:last-child td { border-bottom: none }
-.fleet tbody tr:has(input:checked) { background: var(--hover) }
 .fleet tbody tr:hover { background: var(--hover) }
+.fleet tbody tr:has(input:checked) { background: var(--hover); box-shadow: inset 3px 0 var(--focus) }
 .fleet td button { min-height: 32px; padding: 0 12px }
 .fleet input[type="checkbox"]:not(.switch) { width: 17px; height: 17px; margin-right: 10px; vertical-align: middle; accent-color: var(--blue) }
 .fleet code, .fleet pre { display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--accent); font: 14px/1.8 monospace }

@@ -94,7 +94,7 @@ class DevicePanel(Sheet):
         sidebar.setObjectName("deviceSidebar")
         sidebar.setFixedWidth(208)
         rail = QVBoxLayout(sidebar)
-        rail.setContentsMargins(10, 0, 10, 10)
+        rail.setContentsMargins(12, 0, 12, 10)
         rail.setSpacing(0)
         title_row = QHBoxLayout()
         title_row.setContentsMargins(6, 0, 0, 0)
@@ -114,7 +114,7 @@ class DevicePanel(Sheet):
         self.category.setAccessibleName("设置分组")
         self.category.addItem("全部设置")
         rail.addWidget(self.category)
-        rail.addSpacing(6)
+        rail.addSpacing(10)
         self.empty = label("未找到匹配的设置", "muted")
         self.empty.hide()
         rail.addWidget(self.empty)
@@ -291,7 +291,7 @@ class DevicePanel(Sheet):
         page = QWidget()
         page.setObjectName("settingsPage")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(20, 14, 20, 18)
+        layout.setContentsMargins(20, 18, 20, 20)
         layout.setSpacing(12)
         layout.addStretch()  # Keep groups at the top even on short pages.
         for widget in widgets:

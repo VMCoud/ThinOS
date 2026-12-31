@@ -58,11 +58,11 @@ def volume_level(text):
 
 BAR_STYLE = Template("""
 #sessionBar QLabel { color: $ink; font-size: 13px; background: transparent; }
-#sessionBar QLabel#stats { background: $panel; padding: 8px 12px; border: 1px solid $rule; }
+#sessionBar QLabel#stats { background: $panel; padding: 8px 12px; border: 1px solid $rule; border-radius: 10px; }
 #sessionBar QLabel#connectionDetail { background: $field; padding: 10px 12px; border-radius: 11px; }
 #sessionBar QLabel#protocol { font-size: 14px; font-weight: 600; }
 #sessionBar QLabel#summary { color: $muted; font-size: 12px; }
-#sessionBar QLabel#onlineDot { background: #30c56b; border-radius: 4px; }
+#sessionBar QLabel#onlineDot { background: $success; border-radius: 4px; }
 #sessionBar QLabel#separator { background: $border; }
 #sessionBar QFrame#soundGroup {
     background: $base; border: 1px solid $rule; border-radius: 18px;
@@ -81,9 +81,9 @@ BAR_STYLE = Template("""
 #sessionBar QPushButton#disconnect:pressed { background: $danger_pressed; }
 #sessionBar QPushButton#cancel { background: $control; }
 #sessionBar QPushButton#cancel:hover { background: $hover; }
-#sessionBar QPushButton#confirm { background: #0066d6; color: white; }
-#sessionBar QPushButton#confirm:hover { background: #0053b0; }
-#sessionBar QPushButton#confirm:pressed { background: #004698; }
+#sessionBar QPushButton#confirm { background: $selected; color: white; font-weight: 600; }
+#sessionBar QPushButton#confirm:hover { background: $primary_hover; }
+#sessionBar QPushButton#confirm:pressed { background: $primary_down; }
 #sessionBar QToolTip { background: $panel; color: $ink; border: 1px solid $border; }
 """)
 

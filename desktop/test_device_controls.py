@@ -74,6 +74,9 @@ class DeviceControlsTest(unittest.TestCase):
         self.assertFalse(panel.mask().contains(panel.rect().topLeft()))
         for light in (True, False):
             set_theme(self.app, light)
+            self.app.processEvents()
+            self.assertEqual(panel.search.width(), panel.category.width())
+            self.assertEqual(panel.search.height(), panel.category.height())
             for index in range(panel.nav.count()):
                 panel.nav.setCurrentRow(index)
                 self.app.processEvents()

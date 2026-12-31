@@ -477,6 +477,36 @@ class LauncherTests(unittest.TestCase):
         w.sync(updated)
         self.assertIsNone(w.device_panel)
 
+    def test_accent_follows_theme_on_primary_and_card(self):
+        from visual import button, colors, set_theme
+
+        self.addCleanup(set_theme, self.app, True)
+        self.addCleanup(self.app.setProperty, "accent", self.app.property("accent"))
+        w = self.show()
+        card = w.home.cards[0]
+        card.setFocus()
+        primary = button("连接", lambda: None, "primary")
+        self.addCleanup(primary.deleteLater)
+        primary.resize(120, 36)
+        for light in (True, False):
+            for accent in ("blue", "purple", "green", "orange"):
+                self.app.setProperty("accent", accent)
+                w.show_theme(light)
+                self.app.processEvents()
+                expected = self.app.palette().highlight().color()
+                self.assertEqual(expected.name(), colors(light)["selected"])
+                with self.subTest(light=light, accent=accent, control="primary"):
+                    image = primary.grab().toImage()
+                    fill = image.pixelColor(image.width() // 6, image.height() // 2)
+                    self.assertLessEqual(abs(fill.hue() - expected.hue()), 3)
+                with self.subTest(light=light, accent=accent, control="card"):
+                    self.assertTrue(card.hasFocus())
+                    image = card.grab().toImage()
+                    # Sample the solid fill around the arrow, excluding the focus border.
+                    self.assertTrue(any(image.pixel(x, y) == expected.rgb()
+                                        for x in range(image.width() * 3 // 4, image.width() - 8, 3)
+                                        for y in range(image.height() // 3, image.height() - 10, 3)))
+
     def test_focus_preserves_control_metrics(self):
         from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QSpinBox, QWidget
         from visual import set_theme
@@ -776,7 +806,7 @@ class LauncherTests(unittest.TestCase):
     def test_paging_and_production_close(self):
         w = self.show(fixture(32), False)
         self.assertFalse(w.close())
-        for width, height in ((1024, 768), (1920, 1080)):
+        for width, height in ((1024, 768), (1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)):
             w.resize(width, height)
             QTest.qWait(20)
             self.assertEqual((w.width(), w.height()), (width, height))

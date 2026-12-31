@@ -163,6 +163,7 @@ class PhoneSettings(QWidget):
 
     def devices_ui(self, layout):
         row = QHBoxLayout()
+        row.setSpacing(10)
         self.devices = QComboBox()
         self.devices.setAccessibleName("Android 设备")
         self.devices.setPlaceholderText("未连接 Android 设备")
@@ -194,7 +195,7 @@ class PhoneSettings(QWidget):
         modes.setFixedHeight(40)
         tabs = QHBoxLayout(modes)
         tabs.setContentsMargins(3, 3, 3, 3)
-        tabs.setSpacing(4)
+        tabs.setSpacing(2)
         group = QButtonGroup(modes)
         self.network_mode = QPushButton("网络 ADB")
         self.debug_mode = QPushButton("无线调试")

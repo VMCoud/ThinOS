@@ -315,6 +315,21 @@ class SessionTests(unittest.TestCase):
         entry.set_window(0)
         self.assertIsNone(entry.preview)
 
+    def test_confirmation_uses_current_accent(self):
+        from PySide6.QtGui import QColor
+        from visual import colors
+
+        self.addCleanup(self.app.setProperty, "accent", self.app.property("accent"))
+        bar = session_toolbar.SessionToolbar(None, "host")
+        self.addCleanup(bar.shutdown)
+        for light in (True, False):
+            for accent in ("purple", "green", "orange", "blue"):
+                self.app.setProperty("accent", accent)
+                bar.apply_theme(light)
+                image = bar.confirm.grab().toImage()
+                fill = image.pixelColor(image.width() // 2, round(5 * image.devicePixelRatio()))
+                self.assertEqual(fill.hue(), QColor(colors(light)["selected"]).hue())
+
     def test_background_toolbar_ignores_hot_edge(self):
         bar = session_toolbar.SessionToolbar(None, "host", "Moonlight")
         self.addCleanup(bar.shutdown)

@@ -18,24 +18,29 @@ NONE = Qt.PenStyle.NoPen
 
 LIGHT = dict(
     glass="rgba(251, 252, 255, 205)", rim="rgba(255, 255, 255, 190)",
-    sidebar="#e8eaf0", base="#f5f5f7", panel="#ffffff", ink="#1d1d1f", muted="#53545c", rule="#d8d8df",
-    control="#ffffff", field="#f8f8fa", border="#c8c8ce", hover="#e8f2ff", pressed="#d5e7ff",
+    sidebar="#e9ecf2", base="#f5f5f7", panel="#ffffff", ink="#1d1d1f", muted="#53545c", rule="#d8d8df",
+    control="#ffffff", field="#f7f8fa", border="#c6cad2", hover="#e9f2ff", pressed="#d7e8ff",
     accent="#0066cc", focus="#007aff", track="#c5c5cc", disabled="#81818a",
     danger="#bb2520", warning="#9b4200", danger_bg="#ffefee", danger_hover="#ffdad7",
     danger_pressed="#ffc5c2", selected="#0066d6", success="#08784b", teal="#008580",
 )
 DARK = dict(
     glass="rgba(34, 35, 42, 220)", rim="rgba(255, 255, 255, 42)",
-    sidebar="#27282e", base="#1c1c1e", panel="#2c2c2e", ink="#f5f5f7", muted="#c2c2cb", rule="#454549",
-    control="#3a3a3c", field="#222224", border="#59595e", hover="#394c67", pressed="#285080",
+    sidebar="#25262b", base="#1c1c1e", panel="#2c2c2e", ink="#f5f5f7", muted="#c2c2cb", rule="#454549",
+    control="#3b3c40", field="#222326", border="#5e6067", hover="#313f54", pressed="#304e73",
     accent="#72b7ff", focus="#55aaff", track="#626267", disabled="#909097",
     danger="#ff938d", warning="#ffba74", danger_bg="#502f31", danger_hover="#703638",
     danger_pressed="#883f44", selected="#1264bf", success="#63db96", teal="#53d8ce",
 )
 
 
-ACCENTS = {"purple": ("#7832af", "#d5a3ff"), "green": ("#087048", "#76e8b3"),
-           "orange": ("#a4440a", "#ffb26e")}
+# Dark text tints are too bright behind white labels. Keep the solid fill separate.
+# Each entry holds a solid fill, dark-mode text and two pairs of surface tints.
+ACCENTS = {
+    "purple": ("#7832af", "#d5a3ff", ("#f4ecff", "#e9d9fa"), ("#42334f", "#553967")),
+    "green": ("#087048", "#76e8b3", ("#e3f6ee", "#cbeedf"), ("#243f37", "#285544")),
+    "orange": ("#a4440a", "#ffb26e", ("#fff0e4", "#ffdfc6"), ("#4b362b", "#653e28")),
+}
 
 
 def colors(light):
@@ -43,10 +48,13 @@ def colors(light):
     app = QGuiApplication.instance()
     accent = app.property("accent") if app else None
     if accent in ACCENTS:
-        day, night = ACCENTS[accent]
+        day, night, light_tints, dark_tints = ACCENTS[accent]
         color = day if light else night
-        theme.update(accent=color, focus=color, selected=day,
-                     pressed=QColor(day).lighter(260).name() if light else QColor(day).darker(155).name())
+        hover, pressed = light_tints if light else dark_tints
+        theme.update(accent=color, focus=color, selected=day, hover=hover, pressed=pressed)
+    fill = QColor(theme["selected"])
+    theme.update(primary_top=fill.lighter(105).name(), primary_hover=fill.darker(109).name(),
+                 primary_down=fill.darker(124).name(), primary_ring=fill.lighter(180).name())
     if app and app.property("contrast"):
         theme.update(ink="#000000" if light else "#ffffff", muted="#333333" if light else "#eeeeee",
                      rule="#666666" if light else "#aaaaaa", border="#515151" if light else "#cccccc")
@@ -67,7 +75,7 @@ QFrame#libraryRail { background: $sidebar; border: 1px solid $rule; border-radiu
 QListWidget#connections { background: transparent; padding: 2px; border: 1px solid transparent; }
 QListWidget#connections:focus { border-color: $focus; border-radius: 10px; }
 QListWidget#connections::item { min-height: 38px; padding: 0 6px; border-radius: 7px; }
-QFrame#homeShelf { background: $glass; border: 1px solid $rim; border-radius: 18px; }
+QFrame#homeShelf { background: $glass; border: 1px solid $rim; border-radius: 20px; }
 QFrame#homeShelf QLabel, QFrame#menuBar QLabel { font-size: 13px; }
 QFrame#homeShelf QPushButton { border-radius: 15px; min-height: 30px; }
 QPushButton#phoneEntry { background: $glass; color: $accent; border-color: $rim; border-radius: 16px; font-weight: 600; }
@@ -77,7 +85,7 @@ QPushButton#phoneEntry:disabled { color: $disabled; }
 QDialog#phoneDialog { background: $base; border: 1px solid $border; border-radius: 15px; }
 QFrame#phoneTitle { background: $glass; border-bottom: 1px solid $rule; }
 QLabel#phoneHeading { font-size: 16px; font-weight: 600; }
-QLabel#phoneBadge { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #42b5ff,stop:1 #0461e5); border-radius: 13px; }
+QLabel#phoneBadge { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 $primary_ring,stop:1 $selected); border-radius: 13px; }
 QDialog#phoneDialog QFrame#deviceGroup QCheckBox { padding: 3px 0; }
 QDialog#phoneDialog QPushButton#primary { min-width: 70px; }
 QDialog#phoneDialog QComboBox#phoneSelector { font-size: 16px; font-weight: 600; }
@@ -86,10 +94,10 @@ QComboBox#nearbyPhones:hover, QComboBox#nearbyPhones:focus { background: $hover;
 QComboBox#nearbyPhones:disabled { color: $muted; }
 QComboBox#nearbyPhones QAbstractItemView::item { min-height: 34px; padding: 0 10px; }
 QDialog#phoneDialog QLabel#online { color: $success; font-size: 13px; }
-QFrame#adbModes { background: $sidebar; border: 1px solid $rule; border-radius: 10px; }
+QFrame#adbModes { background: $base; border: 1px solid $rule; border-radius: 11px; }
 QFrame#adbModes QPushButton { background: transparent; border: 1px solid transparent; min-height: 28px; border-radius: 7px; font-weight: 600; }
 QFrame#adbModes QPushButton:hover { background: $hover; }
-QFrame#adbModes QPushButton:checked { background: $panel; color: $accent; border-color: $rule; }
+QFrame#adbModes QPushButton:checked { background: $control; color: $accent; border-color: $border; }
 QFrame#adbModes QPushButton:pressed { background: $pressed; }
 QFrame#adbModes QPushButton:focus, QPushButton#phoneEntry:focus { border-color: $focus; }
 QPushButton#pager { background: $glass; border: 1px solid $rim; border-radius: 16px; padding: 0; }
@@ -97,7 +105,7 @@ QPushButton#pager:hover { background: $panel; }
 QPushButton#pager:pressed { background: $pressed; }
 QPushButton#pager:focus { border-color: $focus; }
 QMenu { background: $panel; border: 1px solid $rule; padding: 5px; }
-QMenu::item { padding: 5px 22px; border-radius: 5px; }
+QMenu::item { padding: 6px 22px; border-radius: 7px; }
 QMenu::item:selected { background: $selected; color: white; }
 QMenu::item:disabled { color: $disabled; }
 QMenu::separator { height: 1px; background: $rule; margin: 4px 8px; }
@@ -108,9 +116,12 @@ QSlider::sub-page:horizontal { background: $focus; border-radius: 2px; }
 QSlider::handle:horizontal {
     width: 16px; margin: -7px 0; background: white; border: 1px solid $border; border-radius: 9px;
 }
+QSlider::handle:horizontal:hover, QSlider::handle:horizontal:focus { border-color: $focus; }
+QSlider::handle:horizontal:pressed { background: $hover; border-color: $focus; }
+QSlider::handle:horizontal:disabled { background: $base; border-color: $rule; }
 QSlider::sub-page:horizontal:disabled { background: $disabled; }
 QProgressBar { background: $track; border: none; border-radius: 3px; text-align: center; }
-QProgressBar::chunk { background: $teal; border-radius: 3px; }
+QProgressBar::chunk { background: $selected; border-radius: 3px; }
 QLabel#muted { color: $muted; font-size: 14px; }
 QLabel#error { color: $warning; font-size: 14px; }
 QLabel#libraryTitle, QLabel#pageCount { color: $ink; font-weight: 600; }
@@ -122,23 +133,23 @@ QLabel#online { color: $success; font-size: 14px; }
 QLabel#health { color: $warning; background: $field; border-radius: 11px; padding: 12px 14px; font-size: 16px; font-weight: 600; }
 QLabel#health[healthy="true"] { color: $success; }
 QPushButton, QComboBox, QLineEdit, QSpinBox {
-    background: $control; border: 1px solid $border; border-radius: 8px;
+    background: $control; border: 1px solid $border; border-radius: 9px;
     padding: 0 11px; min-height: 32px; font-size: 14px;
 }
-QPushButton:hover, QComboBox:hover { background: $hover; border-color: $focus; }
+QPushButton:hover, QComboBox:hover { background: $hover; border-color: $border; }
 QPushButton:pressed { background: $pressed; }
 QPushButton#primary {
-    color: white; background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #0879ed,stop:1 #0063d1);
-    border: 1px solid #0066d6; font-weight: 600;
+    color: white; background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $primary_top,stop:1 $selected);
+    border: 1px solid $primary_hover; font-weight: 600;
 }
-QPushButton#primary:hover { background: #0064ce; }
-QPushButton#primary:pressed { background: #0055b3; }
+QPushButton#primary:hover { background: $primary_hover; }
+QPushButton#primary:pressed { background: $primary_down; }
 QPushButton#danger { color: $danger; background: $danger_bg; border-color: $rule; }
 QPushButton#danger:hover { background: $danger_hover; }
 QPushButton#danger:pressed { background: $danger_pressed; }
 /* Focus changes paint only. A thicker border changes Qt's size hint. */
 QPushButton:focus, QPushButton#danger:focus, QListWidget:focus { border-color: $focus; }
-QPushButton#primary:focus { border-color: #89c9ff; }
+QPushButton#primary:focus { border-color: $primary_ring; }
 QLineEdit, QSpinBox, QComboBox {
     background: $field; selection-background-color: $selected; selection-color: white;
 }
@@ -155,7 +166,7 @@ QListWidget::item:selected { background: $selected; color: white; }
 QComboBox QAbstractItemView { outline: 0; padding: 4px; border: 1px solid $rule; background: $panel; selection-background-color: $selected; selection-color: white; }
 QComboBox QAbstractItemView::item { min-height: 28px; padding: 0 6px; border-radius: 5px; }
 QCheckBox { spacing: 9px; padding: 5px 2px; }
-QCheckBox:focus { color: $accent; text-decoration: underline; }
+QCheckBox:focus { color: $accent; }
 QCheckBox:disabled { color: $disabled; }
 QCheckBox::indicator { width: 34px; height: 20px; }
 QComboBox::drop-down, QSpinBox::up-button, QSpinBox::down-button {
@@ -176,7 +187,13 @@ QScrollBar:vertical { background: transparent; width: 9px; }
 QScrollBar::handle:vertical { background: $track; border-radius: 4px; min-height: 28px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QDialog#deviceSettings, QDialog#overview { background: $base; border: 1px solid $border; border-radius: 15px; }
-QFrame#deviceSidebar { background: $sidebar; border-right: 1px solid $rule; }
+QFrame#deviceSidebar {
+    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 $base,stop:0.55 $sidebar);
+    border-right: 1px solid $rule;
+}
+QFrame#deviceSidebar QLineEdit, QFrame#deviceSidebar QComboBox {
+    min-height: 30px; border-radius: 9px; font-size: 13px;
+}
 QFrame#deviceHeader { background: $glass; border-bottom: 1px solid $rule; }
 QLabel#networkStatus { background: $field; color: $muted; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
 QLabel#btStatus { color: $muted; font-size: 13px; }
@@ -187,10 +204,10 @@ QListWidget#deviceNav {
     background: transparent; border: none; padding: 0; font-size: 14px;
 }
 QListWidget#deviceNav::item {
-    min-height: 33px; padding: 0 8px; border-radius: 8px;
+    min-height: 34px; padding: 0 8px; border-radius: 9px;
 }
 QListWidget#deviceNav::item:hover { background: $hover; }
-QListWidget#deviceNav::item:selected { background: $pressed; color: $ink; }
+QListWidget#deviceNav::item:selected { background: $pressed; color: $ink; font-weight: 600; }
 QListWidget#deviceNav::item:selected:focus { background: $selected; color: white; }
 QDialog#serialDialog QScrollArea, QDialog#serialDialog QScrollArea > QWidget > QWidget { background: transparent; }
 QDialog#serialDialog QLineEdit { color: $muted; background: transparent; border: none; font-size: 13px; min-height: 20px; padding: 0; }
@@ -199,7 +216,7 @@ QDialog#serialDialog QCheckBox:checked { color: $accent; }
 QDialog#redirectDialog QComboBox { min-height: 30px; font-size: 14px; border-radius: 9px; }
 QDialog#redirectDialog QComboBox QLineEdit { border: none; padding: 0; background: transparent; }
 QDialog#redirectDialog QLabel#section { font-weight: 600; color: $muted; font-size: 14px; }
-QFrame#deviceGroup { background: $panel; border: 1px solid $rule; border-radius: 13px; }
+QFrame#deviceGroup { background: $panel; border: 1px solid $rule; border-radius: 15px; }
 QFrame#deviceGroup QLabel#section { font-size: 16px; font-weight: 600; }
 QFrame#deviceGroup QLabel#muted { font-size: 13px; }
 QFrame#deviceGroup QListWidget { padding: 2px; border-radius: 8px; background: $field; }
@@ -272,12 +289,19 @@ class DesktopStyle(QProxyStyle):
         if not option.state & QStyle.State_Enabled:
             painter.setOpacity(.5)
         painter.setPen(NONE)
+        if option.state & QStyle.State_HasFocus:
+            painter.setPen(stroke(theme["focus"], 1.5))
+            bounds.adjust(1, 1, -1, -1)
         painter.setBrush(QColor(track))
         painter.drawRoundedRect(bounds, radius, radius)
+        painter.setPen(NONE)
         painter.setBrush(QColor(0, 0, 0, 38))
         painter.drawEllipse(QPointF(center, bounds.center().y() + .8), radius - 1.6, radius - 1.6)
         painter.setBrush(Qt.white)
-        painter.drawEllipse(QPointF(center, bounds.center().y()), radius - 2, radius - 2)
+        width = radius if option.state & QStyle.State_Sunken else radius - 2
+        if width == radius:
+            center += -2 if checked else 2
+        painter.drawEllipse(QPointF(center, bounds.center().y()), width, radius - 2)
         painter.restore()
 
 
@@ -308,6 +332,10 @@ def set_theme(app, light):
         import re
         css = re.sub(r"font-size: (1[345])px", lambda m: f"font-size: {int(m[1]) + size - 15}px", css)
     app.setStyleSheet(css)
+    # Icons are rasterized at creation, so repaints alone cannot recolor them.
+    for widget in app.allWidgets():
+        if isinstance(widget, QPushButton) and widget.property("accentGlyph"):
+            widget.setIcon(icon(widget.property("accentGlyph"), theme["accent"]))
 
 
 def label(text="", role=""):
@@ -330,7 +358,11 @@ def button(text, action, role="", glyph=""):
     widget.setObjectName(role)
     widget.setCursor(Qt.CursorShape.PointingHandCursor)
     if glyph:
-        widget.setIcon(icon(glyph, "#ffffff" if role == "primary" else "#3285dc"))
+        if role == "primary":
+            widget.setIcon(icon(glyph, "#ffffff"))
+        else:
+            widget.setProperty("accentGlyph", glyph)
+            widget.setIcon(icon(glyph))
         widget.setIconSize(QSize(19, 19))
     widget.clicked.connect(action)
     return widget
@@ -345,7 +377,10 @@ def poly(points):
     return QPolygonF([QPointF(*p) for p in points])
 
 
-def icon(kind, color="#3285dc"):
+def icon(kind, color=None):
+    if color is None:
+        light = QGuiApplication.palette().window().color().lightness() >= 128
+        color = colors(light)["accent"]
     pic = QPixmap(48, 48)
     pic.fill(Qt.GlobalColor.transparent)
     with QPainter(pic) as p:
@@ -647,7 +682,7 @@ def background(size, dpr, home, light=True):
             gradient.setColorAt(1, QColor(right if light else night_right))
             p.fillPath(path, gradient)
         veil = QColor(colors(light)["base"])
-        veil.setAlpha(76 if light else 60)
+        veil.setAlpha(88 if light else 68)
         p.fillRect(QRectF(0, 0, 1440, 900), veil)
     return pic
 
@@ -752,8 +787,10 @@ class PreviewTile(QPushButton):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             p.setRenderHint(QPainter.SmoothPixmapTransform)
-            p.setPen(stroke(theme["focus"], 2.5) if self.hasFocus() else stroke(theme["rule"], 1))
-            p.setBrush(QColor(theme["hover" if self.underMouse() else "panel"]))
+            border = theme["focus"] if self.hasFocus() or self.active else theme["rule"]
+            p.setPen(stroke(border, 2.5 if self.hasFocus() else 1))
+            surface = "pressed" if self.isDown() else "hover" if self.underMouse() else "panel"
+            p.setBrush(QColor(theme[surface]))
             p.drawRoundedRect(QRectF(2, 2, 264, 198), 14, 14)
             frame = QRectF(10, 10, 248, 139)
             clip = QPainterPath()
@@ -847,10 +884,11 @@ class Card(QPushButton):
                 p.setBrush(QColor(14, 24, 70, 10))
                 p.drawRoundedRect(frame.adjusted(-spread, 0, spread, spread + 2), 20, 20)
             top = QColor(theme["panel"])
-            top.setAlpha(249 if active else 222)
+            top.setAlpha(252 if active else 235)
             bg.setColorAt(0, top)
-            bottom = QColor(theme["pressed" if self.isDown() else "base"])
-            bottom.setAlpha(218 if active else 183)
+            surface = "pressed" if self.isDown() else "hover" if active else "base"
+            bottom = QColor(theme[surface])
+            bottom.setAlpha(234 if active else 206)
             bg.setColorAt(1, bottom)
             p.setBrush(bg)
             rim = QColor(255, 255, 255, 185 if self.window().property("light") else 54)
@@ -903,7 +941,7 @@ class Card(QPushButton):
                     text, Qt.TextElideMode.ElideRight, int(rect.width())))
             p.translate(w - pad - 19 * unit, h / 2 if wide else h - pad - 24 * unit)
             p.scale(unit, unit)
-            p.setBrush(QColor("#0066d6" if active else theme["hover"]))
+            p.setBrush(QColor(theme["selected" if active else "hover"]))
             p.setPen(NONE)
             p.drawEllipse(QPointF(), 19, 19)
             p.setPen(stroke("white" if active else theme["accent"], 2))
