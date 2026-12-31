@@ -113,8 +113,8 @@ jobs:
       - name: Install virtual machine tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 xorriso python3-pil cpio acl
-          sudo setfacl -m u:"$(id -un)":rw /dev/kvm
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 xorriso python3-pil cpio
+          stat /dev/kvm
       - uses: actions/download-artifact@v4
         with:
           name: ThinOS-13.8-amd64-netinst
@@ -123,7 +123,7 @@ jobs:
       - name: Verify offline installation and desktop
         run: |
           sha256sum -c *offline.iso.sha256
-          /usr/bin/python3 -u tests/offline_vm.py *offline.iso
+          sudo -u "$(id -un)" -g kvm /usr/bin/python3 -u tests/offline_vm.py *offline.iso
       - uses: actions/upload-artifact@v4
         if: always()
         with:
