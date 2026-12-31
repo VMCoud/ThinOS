@@ -36,7 +36,7 @@ class RedirectionTests(unittest.TestCase):
         camera = Peripheral("1-1", "Cam", "1111:2222", {"0e", "01"}, "01:0a")
         vendor = Peripheral("1-2", "Device", "0123:abcd", {"ff"}, "01:0b")
         with patch("redirection.connected", return_value=[camera, vendor]), \
-                patch("redirection.shared_paths", return_value=["/media/user/USB"]):
+                patch("usb.shared_paths", return_value=["/media/user/USB"]):
             self.assertEqual(redirect_args(profile, ALL, CHANNELS),
                              ["+clipboard", "/microphone", "/printer", "/drive:USB1,/media/user/USB",
                               "/usb:addr:01:0a#01:0b"])
@@ -53,5 +53,38 @@ class RedirectionTests(unittest.TestCase):
                 redirect_args(profile, ALL, CHANNELS)
 
     def test_build_flags(self):
-        self.assertEqual(capabilities("WITH_PULSE=ON WITH_CUPS=ON WITH_LIBUSB=ON WITH_CLIENT=ON"), CHANNELS)
-        self.assertFalse(capabilities("WITH_PULSE=ON CHANNEL_AUDIN=OFF WITH_CUPS=OFF"))
+        self.assertEqual(capabilities("WITH_PULSE=ON WITH_CUPS=ON WITH_LIBUSB=ON WITH_CLIENT=ON"), CHANNELS | {"pulse"})
+        self.assertNotIn("microphone", capabilities("WITH_PULSE=ON CHANNEL_AUDIN=OFF WITH_CUPS=OFF"))
+
+    def test_debian_static_usb(self):
+        flags = "WITH_CLIENT_CHANNELS=ON WITH_CHANNELS=ON"
+        with patch("redirection.static_usb", return_value=True):
+            self.assertIn("usb", capabilities(flags))
+            self.assertNotIn("usb", capabilities(flags + " CHANNEL_URBDRC=OFF"))
+
+    def test_named_devices_respect_policy(self):
+        from redirection import grants
+        options = EMPTY | {"source": "mic", "queue": "Office", "microphone": True, "printer": True,
+                           "cameraId": "1234:abcd@1-2", "camera": True, "sink": "hdmi"}
+        profile = PROFILE | {"redirect": options, "audio": False}
+        self.assertEqual(grants(profile, SECURITY), {"clipboard": True})
+        self.assertEqual(redirect_args(profile, SECURITY, set()), ["/clipboard:files-to:off"])
+        old = grants(PROFILE | {"redirect": EMPTY | {"printer": True}}, ALL)
+        self.assertFalse(old.items() <= grants(profile | {'audio': True}, ALL).items())
+
+    def test_selected_devices(self):
+        cameras = [Peripheral("1-1", "Front", "abab:1234", {"0e"}, "01:02"),
+                   Peripheral("1-2", "Back", "abab:1234", {"0e"}, "01:03")]
+        options = EMPTY | dict(camera=True, cameraId="abab:1234@1-2", printer=True, queue="Office")
+        profile = PROFILE | {"redirect": options}
+        with patch("redirection.connected", return_value=cameras):
+            args = redirect_args(profile, ALL, CHANNELS)
+            self.assertIn("/usb:addr:01:03", args)
+            self.assertIn("/printer:Office", args)
+            cameras.pop()
+            with self.assertRaises(ValueError):
+                redirect_args(profile, ALL, CHANNELS)
+        for bad in ({"queue": "Office,default"}, {"source": "output.monitor"},
+                    {"sink": "abc,dev:x"}, {"cameraId": "abab:1234@*"}):
+            with self.assertRaises(ValueError):
+                redirect_args(PROFILE | {"redirect": EMPTY | bad}, ALL, CHANNELS)

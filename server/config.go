@@ -53,6 +53,10 @@ func (p *SecurityPolicy) UnmarshalJSON(data []byte) error {
 }
 
 type Redirect struct {
+	Sink       string `json:"sink,omitempty"`
+	Source     string `json:"source,omitempty"`
+	Queue      string `json:"queue,omitempty"`
+	CameraID   string `json:"cameraId,omitempty"`
 	Drive      bool   `json:"drive"`
 	Microphone bool   `json:"microphone"`
 	Printer    bool   `json:"printer"`
@@ -60,14 +64,26 @@ type Redirect struct {
 	USB        string `json:"usb"`
 }
 
+var deviceName = regexp.MustCompile("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$")
+var cameraID = regexp.MustCompile("^[0-9a-f]{4}:[0-9a-f]{4}@[0-9]+-[0-9]+(\\.[0-9]+)*$")
 var usbID = regexp.MustCompile("^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$")
 
 func (r *Redirect) UnmarshalJSON(data []byte) error {
+	*r = Redirect{}
 	if err := object(data, map[string]any{
 		"drive": &r.Drive, "microphone": &r.Microphone, "printer": &r.Printer,
 		"camera": &r.Camera, "usb": &r.USB,
-	}); err != nil {
+		"sink": &r.Sink, "source": &r.Source, "queue": &r.Queue, "cameraId": &r.CameraID,
+	}, "sink", "source", "queue", "cameraId"); err != nil {
 		return err
+	}
+	for _, name := range []string{r.Sink, r.Source, r.Queue} {
+		if name != "" && !deviceName.MatchString(name) {
+			return errors.New("外设名称无效")
+		}
+	}
+	if strings.HasSuffix(r.Source, ".monitor") || (r.CameraID != "" && (len(r.CameraID) > 255 || !cameraID.MatchString(r.CameraID))) {
+		return errors.New("输入设备无效")
 	}
 	if r.USB != "" && !usbID.MatchString(r.USB) {
 		return errors.New("USB 设备标识无效")

@@ -47,6 +47,10 @@ def devices(output, microphone):
             yield device_title(item, name), (name, max(levels), bool(item.get("mute")))
 
 
+def audio_choices(output, microphone):
+    return {name: title for title, (name, _, _) in devices(output, microphone)}
+
+
 class Mixer(Controls):
     def __init__(self, microphone=False):
         super().__init__("麦克风" if microphone else "扬声器")

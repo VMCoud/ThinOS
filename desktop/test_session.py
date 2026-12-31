@@ -107,6 +107,40 @@ class SessionTests(unittest.TestCase):
         proc.exit()
         self.assertEqual(self.results, [""])
 
+    def test_usb_permission_and_removal(self):
+        from peripherals import Peripheral
+        from redirection import EMPTY
+        self.session.security["usb"] = True
+        self.session.channels = {"usb"}
+        options = EMPTY | {"usb": "1234:abcd"}
+        device = Peripheral("1-2", "USB", options["usb"], {"ff"}, "01:11")
+        with patch("redirection.connected", return_value=[device]), patch("os.access", return_value=False):
+            self.session.start(PROFILE | {"redirect": options}, SECRET)
+            self.assertIsNone(self.session.proc)
+            self.assertIn("权限", self.results[-1])
+        with patch("redirection.connected", return_value=[device]), patch("os.access", return_value=True), \
+                patch.object(session, "make_toolbar", session_toolbar.SessionToolbar):
+            proc = self.start(redirect=options)
+            proc.launch()
+            bar = self.session.toolbar
+            bar.info.click()
+            self.assertNotIn("已变化", bar.detail.text())
+            self.assertTrue(bar.device_timer.isActive())
+        with patch("redirection.connected", return_value=[]):
+            bar.device_timer.timeout.emit()
+            self.assertIn("已变化", bar.detail.text())
+        proc.exit()
+        self.assertFalse(bar.device_timer.isActive())
+
+    def test_named_audio(self):
+        from redirection import EMPTY
+        self.session.security["microphone"] = True
+        self.session.channels = {"microphone", "pulse"}
+        proc = self.start(redirect=EMPTY | dict(sink="hdmi", microphone=True, source="mic"))
+        self.assertIn("/sound:sys:pulse,dev:hdmi,quality:dynamic", proc.argv)
+        self.assertIn("/microphone:sys:pulse,dev:mic", proc.argv)
+        proc.exit()
+
     def test_clipboard_file_policy(self):
         from device_policy import SECURITY
         self.session.security = SECURITY

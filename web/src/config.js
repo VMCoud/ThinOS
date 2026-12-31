@@ -83,6 +83,13 @@ export function validStream(profile) {
     !Object.keys(parseStream(profile).errors).length
 }
 
+export const targets = {
+  sink: ['扬声器', '系统默认输出', 'audio'],
+  source: ['麦克风', '系统默认输入', 'microphone'],
+  queue: ['打印队列', '全部打印队列', 'printer'],
+  cameraId: ['摄像头', '自动选择单台摄像头', 'camera'],
+}
+
 export const redirectOptions = {
   microphone: '重定向麦克风', printer: '重定向打印机', drive: '映射 USB 存储', camera: 'USB 摄像头',
 }
@@ -111,6 +118,17 @@ export function parseProfile(form) {
     for (const key of Object.keys(redirectOptions)) redirect[key] = form.redirect[key] === true
     if (redirect.usb && !/^[0-9a-f]{4}:[0-9a-f]{4}$/.test(redirect.usb)) {
       errors.usb = '请输入四位十六进制厂商号和产品号，以冒号分隔'
+    }
+    for (const key of Object.keys(targets)) {
+      const name = form.redirect[key]?.trim()
+      if (!name) continue
+      const pattern = key === 'cameraId'
+        ? /^[0-9a-f]{4}:[0-9a-f]{4}@[0-9]+-[0-9]+(?:\.[0-9]+)*$/
+        : /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$/
+      if (name.length > 255 || !pattern.test(name) || (key === 'source' && name.endsWith('.monitor'))) {
+        errors[key] = key === 'cameraId' ? '格式应为 1234:abcd@1-2.3' : '请输入有效的本机设备标识'
+      }
+      redirect[key] = name
     }
     if (Object.values(redirect).some(Boolean)) profile.redirect = redirect
   }

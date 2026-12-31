@@ -29,6 +29,19 @@ func encode(t *testing.T, c Config) string {
 	return string(b)
 }
 
+func TestRedirectTargets(t *testing.T) {
+	raw := `{"drive":false,"microphone":true,"camera":true,"printer":true,"usb":"","queue":"Laser","cameraId":"abcd:1234@1-2.3","sink":"hdmi","source":"mic"}`
+	var r Redirect
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"x.monitor", "x,dev:y", "-x"} {
+		if json.Unmarshal([]byte(strings.Replace(raw, "\"mic\"", "\""+invalid+"\"", 1)), &r) == nil {
+			t.Fatal("invalid source accepted")
+		}
+	}
+}
+
 func TestPeripheralConfig(t *testing.T) {
 	raw := encode(t, sample())
 	policy := `{"storage":false,"usb":false,"clipboard":true,"files":false,"microphone":false,"camera":false,"printer":false,"hardware":true,"monitor":true,"peripherals":true,"preview":false,"printing":false}`

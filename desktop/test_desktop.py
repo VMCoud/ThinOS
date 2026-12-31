@@ -293,6 +293,27 @@ class LauncherTests(unittest.TestCase):
         w.cancel()
         self.assertFalse(w.sessions.entries)
 
+    def test_camera_conflict(self):
+        from redirection import EMPTY
+        from device_policy import SECURITY
+        data = fixture()
+        data["securityPolicy"] = SECURITY | {"camera": True}
+        for profile in data["profiles"][:2]:
+            profile["redirect"] = EMPTY | {"camera": True}
+        w = self.show(data)
+        first, second = w.data["profiles"][:2]
+        w.connect_profile(first)
+        w.password_box.field.setText("test-only")
+        w.password_box.go.click()
+        w.sessions.home()
+        w.connect_profile(second)
+        self.assertIn("占用", w.home.note.text())
+        self.assertIsNone(w.password_box)
+        w.session.finished.emit("")
+        w.connect_profile(second)
+        self.assertIsNotNone(w.password_box)
+        w.password_box.reject()
+
     def test_revoke_only_active_rdp_channels(self):
         from device_policy import SECURITY
         from redirection import EMPTY

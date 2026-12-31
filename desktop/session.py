@@ -8,7 +8,7 @@ from PySide6.QtCore import (QObject, QProcess, QProcessEnvironment, QTemporaryDi
                             QTimer, Signal)
 from PySide6.QtWidgets import QApplication, QWidget
 
-from redirection import capabilities, redirect_args
+from redirection import capabilities, check_usb_access, grants, redirect_args
 from device_policy import SECURITY
 from session_toolbar import make_toolbar
 from rdp_performance import TITLES, load_performance
@@ -53,7 +53,13 @@ def _arguments(profile, performance, h264, policy, channels):
     args = [f"/v:{host}:{port}", f"/u:{user}", "/f", "/sec:nla", "/cert:deny",
             "/from-stdin:force", "/log-level:OFF"]
     args.extend(redirect_args(profile, policy, channels))
-    args.extend(performance.arguments(audio, h264))
+    options = performance.arguments(audio, h264)
+    sink = profile.get("redirect", {}).get("sink")
+    if audio and sink:
+        if "pulse" not in channels:
+            raise ValueError("指定扬声器需要 PulseAudio 支持。")
+        options = [arg.replace("/sound:", f"/sound:sys:pulse,dev:{sink},") for arg in options]
+    args.extend(options)
     if domain:
         args.append(f"/d:{domain}")
     return args
@@ -162,6 +168,7 @@ class Session(QObject):
         try:
             performance = load_performance()
             args = _arguments(profile, performance, self._h264, self.security, self.channels)
+            check_usb_access(args)
             if hasattr(self.parent(), "sessions"):
                 self.window_title = "ThinOS-RDP-" + uuid4().hex
                 args.extend(["/t:" + self.window_title, "-grab-keyboard"])
@@ -191,6 +198,8 @@ class Session(QObject):
         self._proc, self._config, self._pending = proc, config, line
         self._cancelled, self._failure = False, ""
         self._home = False
+        self.redirect_request = grants(profile, self.security)
+        self.device_args = [a for a in args if a.startswith(("/drive:", "/usb:"))]
         self._mode = TITLES[performance.mode]
         self._endpoint = (f"服务器  {profile['host']}:{profile['port']}\n"
                           f"断线重连  {performance.retries} 次    "

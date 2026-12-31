@@ -10,6 +10,12 @@ def queues(output):
         yield name
 
 
+def printer_choices(output):
+    default = re.search(r"system default destination: (\S+)", output)
+    return {name: name + (" · 默认" if default and name == default[1] else "")
+            for name in queues(output)}
+
+
 class Printers(Controls):
     def __init__(self):
         super().__init__("本机打印机")

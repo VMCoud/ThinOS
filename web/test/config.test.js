@@ -49,3 +49,12 @@ test('Moonlight 独立字段和串流参数', () => {
     assert.ok(parseProfile({ ...profile, moonlight }).errors[key])
   }
 })
+
+test('保留指定设备并拒绝无效输入', () => {
+  const redirect = { drive: false, microphone: true, camera: true, printer: true, usb: '',
+    cameraId: 'abcd:1234@1-2.3', sink: 'hdmi', source: 'mic', queue: 'Laser' }
+  assert.deepEqual(parseProfile({ ...first, redirect }).profile.redirect, redirect)
+  for (const source of ['x.monitor', 'x,dev:y', '-x']) {
+    assert.ok(parseProfile({ ...first, redirect: { ...redirect, source } }).errors.source)
+  }
+})

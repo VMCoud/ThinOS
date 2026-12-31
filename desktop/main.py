@@ -22,7 +22,7 @@ from bluetooth import Reconnect
 from device_policy import security, viewer_policy
 from device import DevicePanel
 from remote_control import RemoteControl
-from redirection import grants
+from redirection import TargetCheck, grants
 from session_toolbar import SessionToolbar
 from session_manager import SessionManager
 from moonlight import MoonlightSession
@@ -563,6 +563,11 @@ class Launcher(QWidget):
             self.begin_connection("正在连接 Sunshine 主机…")
             stream.start(profile)
             return
+        request = grants(profile, security(self.data))
+        conflict = self.sessions.device_conflict(request)
+        if conflict:
+            self.home.message(conflict)
+            return
         self.destination = profile
         account = (profile["domain"] + "\\" if profile["domain"] else "") + profile["username"]
         box = Prompt(self, "连接远程桌面",
@@ -570,12 +575,18 @@ class Launcher(QWidget):
                      "连接", "远程密码")
         self.password_box = box
 
+        box.targets = TargetCheck(box, request)
+
         def start(secret):
+            if not self.online or request != grants(profile, security(self.data)):
+                box.reject()
+                self.home.message("配置已更改，请重新选择桌面。")
+                return
             box.accept()
             session = self.available_session(self.session, self.session_factory)
             self.active_session = session
             session.security = security(self.data)
-            self.sessions.add(session, profile, grants(profile, session.security))
+            self.sessions.add(session, profile, request)
             self.begin_connection("正在连接…")
             try:
                 session.start(dict(profile), secret)

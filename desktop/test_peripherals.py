@@ -34,6 +34,7 @@ class PeripheralTests(unittest.TestCase):
             for key, value in dict(idVendor="A001", idProduct="0001", busnum="2", devnum="17").items():
                 (device / key).write_text(value)
             item, = connected(root)
+            self.assertEqual(item.camera_id, "a001:0001@2-1")
             self.assertEqual(item.address, "02:11")
             self.assertEqual(item.identifier, "a001:0001")
             self.assertEqual(item.classes, {"0e"})

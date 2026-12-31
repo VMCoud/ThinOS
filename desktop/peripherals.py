@@ -22,6 +22,10 @@ class Peripheral:
     classes: frozenset
     address: str
 
+    @property
+    def camera_id(self):
+        return f"{self.identifier}@{self.port}"
+
 
 def connected(root=Path("/sys/bus/usb/devices")):
     for node in sorted(root.glob("*-*")):

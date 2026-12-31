@@ -376,6 +376,22 @@ class SessionManager(QObject):
     def find(self, profile_id):
         return next((h for h, e in self.entries.items() if e.profile["id"] == profile_id), None)
 
+    def device_conflict(self, request):
+        # Keep reservations through backgrounding, reconnect and process shutdown.
+        for entry in self.entries.values():
+            used = entry.permissions
+            for channel, target, title in (("camera", "cameraId", "摄像头"),
+                                           ("usb", "usb", "USB 外设"),
+                                           ("microphone", "source", "麦克风"),
+                                           ("drive", None, "USB 存储")):
+                if channel not in used or channel not in request:
+                    continue
+                current, wanted = used.get(target), request.get(target)
+                if current and wanted and current.lower() != wanted.lower():
+                    continue
+                return f"{title}已被「{entry.profile['name']}」占用，请先断开该桌面。"
+        return ""
+
     def add(self, handler, profile, permissions=None):
         if not self.entries and QApplication.platformName() == "xcb":
             self.x = XWindows()

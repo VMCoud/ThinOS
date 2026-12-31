@@ -69,8 +69,9 @@ def check_submissions(page, window, original):
     dialog.locator(".redirect summary").click()
     dialog.get_by_role("switch", name="重定向麦克风").check()
     dialog.locator("#usb").fill("1234:ABCD")
+    dialog.locator("#source").fill("alsa_input.test")
     submit(5)
-    redirect = dict(microphone=True, printer=False, camera=False, drive=False, usb="1234:abcd")
+    redirect = dict(microphone=True, printer=False, camera=False, drive=False, usb="1234:abcd", source="alsa_input.test")
     assert window.data["profiles"] == [original, dict(added, port=3391, clipboard=True, redirect=redirect)]
     tools.get_by_role("button", name="删除", exact=True).click()
     submit(6, "确认删除")
@@ -170,6 +171,9 @@ def run(state, port, browser, admin):
             check_theme(page, "dialog", mode)
             if action == "编辑":
                 assert page.input_value("#name") == profile["name"]
+                page.locator("dialog .redirect summary").click()
+                check_theme(page, "dialog", mode)
+                assert page.locator("dialog .targets input").count() == 4
                 page.screenshot(path=str(out / f"edit-{mode}-mobile.png"))
             page.get_by_role("button", name="取消", exact=True).click()
         page.set_viewport_size(dict(width=1440, height=900))
@@ -257,6 +261,7 @@ if __name__ == "__main__":
     out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out) as tmp, sync_playwright() as pw:
         state = Path(tmp)
+        os.environ["THINOS_PREFS_DIR"] = str(state / "preferences")
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]

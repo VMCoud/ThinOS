@@ -38,6 +38,10 @@ def shared_paths():
             yield mount
 
 
+def mapped_drives():
+    return [f"/drive:USB{index},{path}" for index, path in enumerate(shared_paths(), 1)]
+
+
 class Storage(Controls):
     def __init__(self):
         super().__init__("USB 存储")

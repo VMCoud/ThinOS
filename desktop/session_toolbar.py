@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
 
 from device_policy import permissions, security
 from visual import colors, label, session_icon
+from redirection import usb_argument
+from usb import mapped_drives
 
 
 def make_toolbar(owner, endpoint, mode):
@@ -212,6 +214,9 @@ class SessionToolbar(QFrame):
         self.ensurePolished()
         self.strip.move(0, 8)
         self.panel.move(0, 70)
+        self.device_timer = QTimer(self)
+        self.device_timer.timeout.connect(self.device_info)
+        self.request = {}
         self._size_controls()
 
         self.reader = QProcess(self)
@@ -240,7 +245,38 @@ class SessionToolbar(QFrame):
         self.dismiss.timeout.connect(self._collapse)
         self.poll.start(100)
 
+    def device_info(self):
+        request = self.request
+        lines = [self.details]
+        if self.stats:
+            lines.append(self.stats)
+        for channel, key, title, default in (("printer", "queue", "打印", "全部队列"),
+                                              ("microphone", "source", "录音", "系统默认"),
+                                              ("camera", "cameraId", "摄像头", "自动"),
+                                              ("usb", "usb", "USB", ""),
+                                              ("sink", "sink", "输出", "")):
+            if request.get(channel):
+                name = request.get(key) or default
+                short = self.detail.fontMetrics().elidedText(name, Qt.ElideMiddle, self.detail.width() - 90)
+                lines.append(f"{title}  {short}")
+        changed = False
+        if request.get("drive"):
+            drives = [a for a in self.device_args if a.startswith("/drive:")]
+            lines.append(f"USB 存储  {len(drives)} 个卷")
+            changed = drives != mapped_drives()
+        if request.get("usb") or request.get("camera"):
+            try:
+                changed |= usb_argument(request) not in self.device_args
+            except ValueError:
+                changed = True
+        if changed:
+            lines.append("外设已变化，请断开后重新连接")
+        self.detail.setText("\n".join(lines))
+        self._fit()
+
     def bind_session(self, handler):
+        self.request = getattr(handler, "redirect_request", {})
+        self.device_args = getattr(handler, "device_args", [])
         if self.manager:
             owner = self.manager.owner
             self.set_foreground(owner.busy and handler is owner.active_session)
@@ -400,6 +436,7 @@ class SessionToolbar(QFrame):
         self._close_panel()
 
     def _close_panel(self):
+        self.device_timer.stop()
         self.showing_info = False
         self._show_result = False
         self.panel.hide()
@@ -414,6 +451,10 @@ class SessionToolbar(QFrame):
         else:
             self._message((self.details + "\n" + self.stats).rstrip())
             self.showing_info = True
+            if self.request:
+                self.device_info()
+                if self.request.keys() & {"drive", "camera", "usb"}:
+                    self.device_timer.start(2000)
 
     def _message(self, text):
         self._close_panel()
@@ -522,6 +563,7 @@ class SessionToolbar(QFrame):
         self._refresh_volume()
 
     def shutdown(self):
+        self.device_timer.stop()
         if self.overlay:
             self.overlay.close()
         self.poll.stop()

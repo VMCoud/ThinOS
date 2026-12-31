@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { Monitor, Trash2, X } from '@lucide/vue'
-import { redirectOptions, parseProfile, newStream, presets, presetOptions, streamNumbers, streamSwitches, codecs, decoders } from './config.js'
+import { targets, redirectOptions, parseProfile, newStream, presets, presetOptions, streamNumbers, streamSwitches, codecs, decoders } from './config.js'
 
 const props = defineProps({ editor: Object, busy: Boolean, disabled: Boolean, warning: String })
 const emit = defineEmits(['submit', 'cancel'])
@@ -129,6 +129,15 @@ function submit() {
             <div class="stream-grid options">
               <label v-for="(title, key) in redirectOptions" :key="key" class="toggle-line">{{ title }}
                 <input v-model="form.redirect[key]" type="checkbox" class="switch" role="switch" :disabled="busy">
+              </label>
+            </div>
+            <p class="hint">留空使用默认选项。可在终端选择设备，或填写 PulseAudio 名称、CUPS 队列及摄像头标识。</p>
+            <div class="stream-grid targets">
+              <label v-for="([name, hint, channel], key) in targets" :key="key">{{ name }}
+                <input :id="key" v-model="form.redirect[key]" :placeholder="hint" maxlength="255"
+                       :disabled="busy || !(channel === 'audio' ? form.audio : form.redirect[channel])"
+                       :aria-invalid="!!errors[key]" @input="delete errors[key]">
+                <span v-if="errors[key]" class="error">{{ errors[key] }}</span>
               </label>
             </div>
             <label class="stream-app">指定 USB 外设
