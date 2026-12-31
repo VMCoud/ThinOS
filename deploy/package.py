@@ -82,6 +82,9 @@ def package(root, out):
                "visual cursor_theme scrcpy scrcpy_devices scrcpy_settings moonlight moonlight_pair moonlight_settings moonlight_host moonlight_discovery moonlight_library").split()
     names = ["deploy/protect.sh", "deploy/manager.py", "deploy/update.py", "deploy/device-policy.py", "README.md", "deploy/start", "deploy/preview.sh", "deploy/smoke.py", "deploy/kiosk.py", "deploy/admin.py",
              "deploy/ROLLBACK.sh", "web/dist/index.html", *sorted(assets.refs)]
+    names.append("deploy/boot.sh")
+    for asset in ("thinos.script", "thinos.plymouth", "logo.png", "dot.png", "track.png", "white.png"):
+        names.append("deploy/plymouth/" + asset)
     names.extend("desktop/" + module + ".py" for module in modules)
     names.extend(["deploy/build-stream.sh", "stream/CMakeLists.txt", "stream/tests.cpp", "stream/main.cpp"])
     for module in ("session", "host", "video", "renderer", "input", "audio", "stats"):

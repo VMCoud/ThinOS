@@ -1,0 +1,56 @@
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+cx = Math.Int(Window.GetX() + Window.GetWidth() / 2);
+cy = Math.Int(Window.GetY() + Window.GetHeight() / 2);
+scale = 1;
+if (Window.GetHeight() >= 1600) scale = 2;
+if (Window.GetHeight() < 720) scale = 0.75;
+logo = Sprite(Image("logo.png").Scale(144 * scale, 132 * scale));
+logo.SetPosition(cx - 72 * scale, cy - 66 * scale, 1);
+
+width = 208 * scale;
+height = 2 * Math.Int(3 * scale);
+left = cx - width / 2;
+top = cy + 113 * scale;
+track = Sprite(Image("track.png").Scale(width, height));
+track.SetPosition(left, top, 1);
+cap = Image("dot.png").Scale(height, height);
+start_cap = Sprite(cap);
+start_cap.SetPosition(left, top, 2);
+end_cap = Sprite(cap);
+white = Image("white.png");
+fill = Sprite();
+fill.SetPosition(left + height / 2, top, 2);
+
+fraction = 0;
+target = 0;
+last = -1;
+fun draw_bar(value) {
+    length = Math.Int((global.width - global.height) * value);
+    if (length == global.last) return;
+    global.last = length;
+    if (length > 0) global.fill.SetImage(global.white.Scale(length, global.height));
+    global.end_cap.SetPosition(global.left + length, global.top, 2);
+}
+fun progress(seconds, value) {
+    # Ease in while Plymouth learns boot timings, then follow faster updates.
+    estimate = 0.96 * seconds / (seconds + 1.6);
+    if (estimate > global.target) global.target = estimate;
+    if (value > global.target) global.target = value;
+}
+fun refresh() {
+    if (global.fraction < global.target)
+        global.fraction += (global.target - global.fraction) * 0.24;
+    else if (global.fraction < 0.92)
+        global.fraction += (0.92 - global.fraction) * 0.012;
+    draw_bar(global.fraction);
+}
+fun finish() {
+    global.fraction = 1;
+    draw_bar(1);
+}
+draw_bar(0);
+Plymouth.SetBootProgressFunction(progress);
+Plymouth.SetRefreshFunction(refresh);
+Plymouth.SetQuitFunction(finish);

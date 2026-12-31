@@ -22,6 +22,9 @@ class ReleaseTest(unittest.TestCase):
         for f in ("deploy/protect.sh", "deploy/manager.py", "deploy/update.py", "deploy/device-policy.py", "README.md", "deploy/start", "deploy/preview.sh", "deploy/smoke.py",
                   "deploy/ROLLBACK.sh", "deploy/package.py", "deploy/kiosk.py", "deploy/admin.py"):
             self.write(f, (ROOT / f).read_bytes())
+        for source in (ROOT / "deploy/plymouth").iterdir():
+            self.write("deploy/plymouth/" + source.name, source.read_bytes())
+        self.write("deploy/boot.sh", (ROOT / "deploy/boot.sh").read_bytes())
         self.write("deploy/build-stream.sh", (ROOT / "deploy/build-stream.sh").read_bytes())
         for source in (ROOT / "stream").iterdir():
             if source.is_file():
@@ -111,6 +114,9 @@ class ReleaseTest(unittest.TestCase):
         original = self.archive.read_bytes()
         with tarfile.open(self.archive) as tar:
             self.assertIn("ThinOS-linux/desktop/software.py", tar.getnames())
+            self.assertIn("ThinOS-linux/deploy/boot.sh", tar.getnames())
+            for name in ("thinos.script", "thinos.plymouth", "logo.png", "dot.png", "track.png", "white.png"):
+                self.assertIn("ThinOS-linux/deploy/plymouth/" + name, tar.getnames())
             self.assertIn("ThinOS-linux/deploy/protect.sh", tar.getnames())
             self.assertIn("ThinOS-linux/desktop/protection.py", tar.getnames())
             self.assertEqual(tar.getmember("ThinOS-linux/deploy/start").mode, 0o755)

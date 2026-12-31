@@ -42,6 +42,12 @@ class ImageTests(unittest.TestCase):
         self.assertIn("use_mirror boolean false", image.OFFLINE)
         self.assertNotIn("partman", image.OFFLINE)
 
+    def test_boot_theme(self):
+        self.assertIn("plymouth", image.PACKAGES.split())
+        for config in (image.PRESEED, image.OFFLINE):
+            self.assertIn("deploy/boot.sh", config)
+            self.assertNotIn("partman-auto", config)
+
     def test_separate_identities(self):
         self.assertNotEqual(kiosk.SERVER, kiosk.PANEL)
         self.assertIn("StateDirectoryMode=0700", kiosk.SERVICE)

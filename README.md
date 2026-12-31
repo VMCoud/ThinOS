@@ -41,6 +41,8 @@ ThinOS 把一台 x86-64 电脑变成远程桌面终端。开机后在同一个�
 
 下载 offline 镜像和同名校验文件，执行 `sha256sum -c ThinOS-13.8-amd64-offline.iso.sha256`。校验通过后，按下面的写盘步骤制作 U 盘，选择 **ThinOS kiosk install (offline)**。中文图形安装器从介质安装依赖，跳过网络镜像配置。设置维护账户、选择磁盘并确认分区后等待安装结束。重启后按网络版第 5 步初始化管理员，在设备设置中连接网络。
 
+首次从硬盘启动时，普通分区安装会显示黑底 ThinOS 标志和进度条，随后自动进入全屏主页。加密卷需要在启动时输入口令，安装器会保留系统解锁界面。
+
 ### 软件更新和回退
 
 1. 解锁管理员，进入「设备设置 → 通用 → 软件更新」，点击「检查更新」，查看当前版本和最新发布说明。
@@ -462,6 +464,17 @@ python3 -I -B deploy/image.py "$base" release
 python3 -I -B deploy/image.py "$base" release --offline
 (cd release && sha256sum -c ThinOS-13.8-amd64-offline.iso.sha256)
 ```
+
+### 用虚拟机验收离线安装
+
+在启用了 KVM 的 Linux amd64 主机上，安装 `qemu-system-x86 xorriso cpio python3-pil openssl`，确保当前用户可以访问 `/dev/kvm`，从仓库根目录执行以下命令。
+
+```sh
+(cd release && sha256sum -c ThinOS-13.8-amd64-offline.iso.sha256)
+/usr/bin/python3 -u tests/offline_vm.py release/ThinOS-13.8-amd64-offline.iso
+```
+
+测试使用 3 GiB 内存、16 GiB 临时空盘和无网卡的虚拟机。脚本从 ISO 提取安装内核和图形安装环境，向临时副本注入测试账户及分区应答，挂载原始 ISO 读取软件包。随后移除介质，从虚拟硬盘启动，检查标志、进度条变化和桌面画面。截图保存在 `evidence/`，GitHub Actions 在发布前执行同一测试并上传 `offline-boot`。安装菜单选择、实际显卡切换和加密卷解锁需另行验证。
 
 ### 在 Windows 验证桌面和管理端
 
