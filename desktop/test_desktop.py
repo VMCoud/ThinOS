@@ -176,6 +176,27 @@ class LauncherTests(unittest.TestCase):
         home.turn(1)
         self.assertTrue(home.cards[-1].hasFocus())
 
+    def test_wake_from_home(self):
+        from network import WakeSettings
+        w = self.show()
+        self.assertTrue(w.home.wake_button.isHidden())
+        editor = self.unlock()
+        editor.device_button.click()
+        panel = editor.device_panel
+        page = panel.findChild(WakeSettings)
+        page.mac.setText("22-aa-fe-11-00-88")
+        page.save()
+        panel.reject()
+        w.lock()
+        self.assertTrue(w.home.wake_button.isVisible())
+        with patch("main.send_wake") as send:
+            w.home.wake_button.menu().actions()[0].trigger()
+            send.assert_called_once_with("22:AA:FE:11:00:88")
+        changed = fixture()
+        changed["profiles"][0]["host"] = "other.example.test"
+        w.sync(changed)
+        self.assertTrue(w.home.wake_button.isHidden())
+
     def test_reuse_cards_when_only_startup_changes(self):
         home = self.show().home
         original = list(home.cards)

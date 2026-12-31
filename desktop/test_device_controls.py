@@ -115,6 +115,44 @@ class DeviceControlsTest(unittest.TestCase):
         wired.disconnect_button.click()
         self.assertEqual(self.run_command.call_args.args[2][-3:], ["device", "disconnect", "eth0"])
 
+    def test_recovery_states(self):
+        from network import Recovery
+        import system_preferences as prefs
+        worker = Recovery(self.app)
+        self.addCleanup(worker.stop)
+        self.addCleanup(worker.deleteLater)
+        target = {"adapter": "eth0", "uuid": UID}
+        self.assertTrue(prefs.valid("recovery", target))
+        self.assertFalse(prefs.valid("recovery", target | {"uuid": "--help"}))
+        with patch("network.prefs.read", return_value={"recovery": target}), patch.object(worker, "start_job") as job:
+            for state in ("connected", "unavailable", "unmanaged", "connecting (configuring)"):
+                worker.checked("eth0:ethernet:" + state)
+            job.assert_not_called()
+            worker.checked("eth0:ethernet:disconnected")
+            self.assertEqual(job.call_args.args[0][-4:], ["uuid", UID, "ifname", "eth0"])
+            worker.checked("eth0:ethernet:disconnected")
+            job.assert_called_once()
+            wired = Wired(worker)
+            self.addCleanup(wired.deleteLater)
+            wired.loaded(True, "eth0:ethernet:connected")
+            wired.switch("disconnect")
+            self.run_command.call_args.args[3](True, "")
+            worker.retry_at = 0
+            worker.checked("eth0:ethernet:disconnected")
+            job.assert_called_once()
+            wired.loaded(True, "eth0:ethernet:disconnected")
+            wired.switch("connect")
+            self.run_command.call_args.args[3](True, "")
+            worker.checked("eth0:ethernet:disconnected")
+            self.assertEqual(job.call_count, 2)
+
+    def test_wake_packet(self):
+        from network import magic_packet
+        self.assertEqual(magic_packet(MAC), b"\xff"*6 + bytes.fromhex("22aafe110088")*16)
+        for bad in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff", "01:00:00:00:00:01", "not-a-mac"):
+            with self.assertRaises(ValueError):
+                magic_packet(bad)
+
     def test_ip_current_values_and_manual_dns(self):
         page = IPSettings()
         self.addCleanup(page.deleteLater)

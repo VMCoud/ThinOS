@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QFrame, QG
 
 from camera import Camera
 from hardware import Hardware
-from monitor import Monitor
+from monitor import Monitor, NetworkQuality
 from peripherals import Peripherals
 from printer import Printers
 from security import Security
@@ -22,7 +22,7 @@ from bluetooth import Bluetooth
 from device_policy import LABELS, permissions
 from display import Layout
 from input_devices import Keyboard, Mouse
-from network import IPSettings, Wired, Wireless
+from network import IPSettings, RecoverySettings, WakeSettings, Wired, Wireless
 from power import ACTIONS, Power
 from maintenance import About, Disk, Maintenance
 from system_settings import Accessibility, Appearance, DateTime, General, Hostname, Startup
@@ -68,7 +68,7 @@ GROUPS = {
 
 
 class DevicePanel(Sheet):
-    def __init__(self, parent, *, draft=None, policy=None, reconnect=None):
+    def __init__(self, parent, *, draft=None, policy=None, reconnect=None, recovery=None, profiles=()):
         flags = Qt.Dialog | Qt.FramelessWindowHint
         if policy is not None:
             flags |= Qt.WindowStaysOnTopHint
@@ -82,6 +82,7 @@ class DevicePanel(Sheet):
         self.controls_list = []
         self.update_pages = {}
         self.network = self.display = None
+        self.recovery = None
         self.viewer_policy = policy
         self.admin = policy is None
         allowed = dict.fromkeys(LABELS, True) if self.admin else policy
@@ -154,6 +155,9 @@ class DevicePanel(Sheet):
         if self.output:
             self.volume(self.group(overview))
         launcher = parent.window() if parent else None
+        recovery = recovery or getattr(launcher, "recovery", None)
+        if draft is not None:
+            profiles = draft.get("profiles", [])
         if not hasattr(launcher, "apply_preferences"):
             launcher = None
         if self.admin:
@@ -166,11 +170,17 @@ class DevicePanel(Sheet):
             sections = []
             if allowed["network"]:
                 self.network = NetworkRow(allowed["wifi"])
-                sections.extend([self.network, Wired()])
+                sections.extend([self.network, Wired(recovery)])
             if allowed["wifi"]:
                 sections.append(Wireless(allowed["network"]))
             if allowed["network"]:
-                sections.insert(0, IPSettings(tuple(sections)))
+                if self.admin:
+                    sections.extend([RecoverySettings(recovery), WakeSettings(profiles)])
+                ip = IPSettings(tuple(sections))
+                sections.insert(0, ip)
+                if recovery:
+                    self.recovery = recovery
+                    recovery.sections = sections
             self.page("网络", *sections)
         if self.output or allowed["microphone"]:
             mixers = [Mixer(key == "microphone") for key in ("audio", "microphone") if allowed[key]]
@@ -192,7 +202,10 @@ class DevicePanel(Sheet):
                 ("printing", "打印机", Printers), ("preview", "摄像头", Camera),
                 ("hardware", "硬件信息", Hardware), ("monitor", "性能监控", Monitor)):
             if self.admin or access.get(key):
-                self.page(title, factory())
+                if factory is Monitor:
+                    self.page(title, NetworkQuality(profiles), Monitor())
+                else:
+                    self.page(title, factory())
         if self.admin:
             self.page("存储空间", Disk())
             self.page("系统维护", Maintenance(launcher, draft))
@@ -427,6 +440,9 @@ class DevicePanel(Sheet):
     def done(self, result):
         if self.performance:
             self.performance.reject()
+        if self.recovery:
+            self.recovery.panel_closed()
+            self.recovery = None
         self.poll.stop()
         for widget in self.controls_list:
             widget.stop()

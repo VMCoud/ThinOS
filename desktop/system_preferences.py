@@ -24,7 +24,23 @@ def folder():
     return Path(os.environ.get("THINOS_PREFS_DIR") or Path.home() / ".config/thinos")
 
 
+def valid_mac(value):
+    return (isinstance(value, str) and re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", value)
+            and not int(value[:2], 16) & 1 and value != "00:00:00:00:00:00")
+
+
 def valid(key, value):
+    if key == "recovery":
+        return value is None or (isinstance(value, dict) and set(value) == {"adapter", "uuid"}
+                and isinstance(value["adapter"], str) and re.fullmatch(r"[\w][\w.-]{0,14}", value["adapter"])
+                and isinstance(value["uuid"], str)
+                and re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", value["uuid"]))
+    if key == "wake":
+        return isinstance(value, dict) and len(value) <= 32 and all(
+            re.fullmatch(r"[a-z0-9-]{8,40}", pid) and isinstance(item, dict)
+            and set(item) == {"host", "mac"} and isinstance(item["host"], str)
+            and 0 < len(item["host"]) <= 253 and valid_mac(item["mac"])
+            for pid, item in value.items())
     if key in CHOICES:
         return type(value) is type(CHOICES[key][0]) and value in CHOICES[key]
     if key in ("sink", "source"):

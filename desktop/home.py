@@ -2,17 +2,19 @@ from __future__ import annotations
 
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
+    QFrame, QGridLayout, QHBoxLayout, QMenu, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from moonlight_host import HostProbe
 from quick_panel import DeviceButton
+import system_preferences as prefs
 from visual import Card, Clock, EmptyArt, button, label
 
 
 class Home(QWidget):
     openRequested = Signal(dict)
     phoneRequested = Signal(str)
+    wakeRequested = Signal(str)
     adminRequested = Signal()
     cancelRequested = Signal()
 
@@ -36,6 +38,11 @@ class Home(QWidget):
         row = QHBoxLayout()
         row.addWidget(label("远程桌面", "libraryTitle"))
         row.addStretch()
+        self.wake_button = QPushButton("唤醒电脑")
+        self.wake_button.setCursor(Qt.PointingHandCursor)
+        self.wake_button.setMenu(QMenu(self.wake_button))
+        self.wake_button.hide()
+        row.addWidget(self.wake_button)
         self.phone_serial = ""
         self.phone_card = button("", lambda: self.phoneRequested.emit(self.phone_serial), "primary", "phone")
         self.phone_button = button("手机投屏", lambda: self.phoneRequested.emit(""), "phoneEntry", "phone")
@@ -131,6 +138,16 @@ class Home(QWidget):
         self.create.setVisible(not error)
 
     def configure(self, data):
+        menu = self.wake_button.menu()
+        menu.clear()
+        addresses = prefs.read().get("wake", {})
+        for profile in data["profiles"]:
+            pid = profile["id"]
+            if addresses.get(pid, {}).get("host") == profile["host"]:
+                title = f"{profile['name']} · {profile['host']}".replace("&", "&&")
+                action = menu.addAction(title)
+                action.triggered.connect(lambda checked=False, key=pid: self.wakeRequested.emit(key))
+        self.wake_button.setVisible(not menu.isEmpty())
         if self.cards and self.profiles == data["profiles"] and self.default == data["defaultId"]:
             return
         self.profiles = data["profiles"]
@@ -236,6 +253,7 @@ class Home(QWidget):
 
     def set_busy(self, busy):
         self.busy = busy
+        self.wake_button.setEnabled(not busy)
         self.phone_card.setEnabled(not busy)
         self.phone_button.setEnabled(not busy)
         self.gallery.setEnabled(not busy)

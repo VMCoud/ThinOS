@@ -3,11 +3,14 @@ from ipaddress import IPv4Address, IPv4Interface
 from pathlib import Path
 from time import monotonic
 import re
+import socket
 
-from PySide6.QtCore import QProcess, QTimer, Signal
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
+from PySide6.QtNetwork import QNetworkInterface
 from PySide6.QtWidgets import QComboBox, QLineEdit, QHBoxLayout, QSpinBox
 
 from settings import Controls
+import system_preferences as prefs
 from visual import button, label
 
 NM = "org.freedesktop.NetworkManager"
@@ -24,9 +27,220 @@ def access_points(output):
             yield f"{name}  ·  {signal}%  ·  {security or '开放'}", address
 
 
+class Recovery(QObject):
+    """Retry only the administrator's saved connection on an idle adapter."""
+    status = Signal(str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.paused = set()
+        self.retry_at = 0
+        self.delay = 10
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.check)
+        self.job = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("LC_ALL", "C")
+        self.job.setProcessEnvironment(env)
+        self.job.finished.connect(self.finished)
+        self.job.errorOccurred.connect(self.failed)
+        self.limit = QTimer(self)
+        self.limit.setSingleShot(True)
+        self.limit.timeout.connect(self.job.kill)
+        self.querying = False
+        self.sections = []
+
+    def panel_closed(self):
+        if self.sections and self.sections[0].checkpoint:
+            self.retry_at = monotonic() + 60
+        self.sections = []
+
+    @property
+    def blocked(self):
+        return any(item.process or getattr(item, "checkpoint", None) for item in self.sections)
+
+    def reset(self):
+        self.retry_at = 0
+        self.delay = 10
+
+    def check(self):
+        if self.blocked or self.job.state() != QProcess.NotRunning or monotonic() < self.retry_at:
+            return
+        target = prefs.read().get("recovery")
+        if target and target["adapter"] not in self.paused:
+            self.start_job(["-t", "-e", "no", "-f", "DEVICE,TYPE,STATE", "device", "status"], True)
+
+    def start_job(self, args, query=False):
+        self.querying = query
+        self.limit.start(5000 if query else 25000)
+        self.job.start("nmcli", args)
+
+    def failed(self, error):
+        if error == QProcess.FailedToStart:
+            self.limit.stop()
+            self.status.emit("无法启动 NetworkManager 客户端。")
+
+    def finished(self, code, exit_status):
+        self.limit.stop()
+        output = bytes(self.job.readAllStandardOutput()).decode(errors="replace")
+        if self.blocked or not self.timer.isActive():
+            return
+        if code or exit_status != QProcess.NormalExit:
+            self.status.emit("网络检查或恢复失败，将稍后重试。")
+        elif self.querying:
+            self.checked(output)
+        else:
+            self.reset()
+            self.status.emit("连接已恢复。")
+
+    def checked(self, output):
+        target = prefs.read().get("recovery")
+        if not target or self.blocked or monotonic() < self.retry_at:
+            return
+        name = target["adapter"]
+        if name in self.paused:
+            return
+        for line in output.splitlines():
+            fields = line.split(":", 2)
+            if len(fields) != 3 or fields[0] != name or fields[1] not in ("wifi", "ethernet"):
+                continue
+            if fields[2] == "connected":
+                self.reset()
+                self.status.emit(f"{name} 已连接。")
+            elif fields[2] == "disconnected":
+                self.retry_at = monotonic() + self.delay
+                self.delay = min(120, self.delay * 2)
+                self.status.emit(f"正在恢复 {name}…")
+                self.start_job(["-w", "20", "connection", "up", "uuid", target["uuid"], "ifname", name])
+            return
+
+    def stop(self):
+        self.timer.stop()
+        self.limit.stop()
+        if self.job.state() != QProcess.NotRunning:
+            self.job.kill()
+            self.job.waitForFinished(1000)
+
+
+class RecoverySettings(Controls):
+    def __init__(self, recovery):
+        super().__init__("断网自动恢复")
+        self.recovery = recovery
+        self.target = QComboBox()
+        self.target.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.actions(self.target, button("应用恢复策略", self.save))
+        if recovery:
+            recovery.status.connect(self.note.setText)
+
+    def refresh(self):
+        self.run("nmcli", ["-t", "-e", "no", "-f", "DEVICE,TYPE,CON-UUID,DBUS-PATH",
+                           "device", "status"], self.loaded)
+
+    def loaded(self, ok, output):
+        saved = prefs.read().get("recovery")
+        self.target.clear()
+        self.target.addItem("仅使用系统自动连接", None)
+        selected = 0
+        for name, (_, uid, _) in active_interfaces(output if ok else ""):
+            item = {"adapter": name, "uuid": uid}
+            self.target.addItem(f"{name} · 恢复当前连接", item)
+            if item == saved:
+                selected = self.target.count() - 1
+        if saved and not selected:
+            self.target.addItem(saved["adapter"] + " · 已保存的连接", saved)
+            selected = self.target.count() - 1
+        self.target.setCurrentIndex(selected)
+        if ok:
+            self.note.setText("手动断开后暂停重试，重新连接或重新应用策略可恢复。")
+
+    def save(self):
+        if self.target.currentIndex() < 0:
+            return
+        target = self.target.currentData()
+        if prefs.remember(self, recovery=target):
+            if self.recovery:
+                self.recovery.reset()
+                self.recovery.paused.clear()
+            self.note.setText("已开启断网重试。" if target else "已切换为系统自动连接。")
+
+
+def magic_packet(mac):
+    if not prefs.valid_mac(mac):
+        raise ValueError("无效的唤醒地址")
+    return b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+
+
+def send_wake(mac):
+    packet = magic_packet(mac)
+    flags = QNetworkInterface.InterfaceFlag
+    destinations = set()
+    for interface in QNetworkInterface.allInterfaces():
+        state = interface.flags()
+        if not state & flags.IsRunning or not state & flags.CanBroadcast or state & flags.IsLoopBack:
+            continue
+        for address in interface.addressEntries():
+            if 0 < address.prefixLength() <= 30 and not address.broadcast().isNull():
+                destinations.add(address.broadcast().toString())
+    sent = False
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.setblocking(False)
+        for destination in destinations:
+            try:
+                sock.sendto(packet, (destination, 9))
+                sent = True
+            except OSError:
+                continue
+    if not sent:
+        raise OSError("没有可用的局域网广播地址")
+
+
+class WakeSettings(Controls):
+    def __init__(self, profiles):
+        super().__init__("局域网唤醒")
+        self.profiles = profiles
+        self.desktop = QComboBox()
+        self.desktop.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        for profile in profiles:
+            self.desktop.addItem(f"{profile['name']} · {profile['host']}", profile["id"])
+        self.mac = QLineEdit()
+        self.mac.setPlaceholderText("网卡 MAC 地址，留空移除")
+        self.form.addRow("远程电脑", self.desktop)
+        self.actions(self.mac, button("保存唤醒地址", self.save))
+        self.desktop.currentIndexChanged.connect(self.refresh)
+        self.body.setEnabled(bool(profiles))
+        self.refresh()
+
+    def refresh(self):
+        if not self.profiles:
+            self.note.setText("请先添加远程桌面。")
+            return
+        profile = self.profiles[self.desktop.currentIndex()]
+        item = prefs.read().get("wake", {}).get(profile["id"], {})
+        self.mac.setText(item["mac"] if item.get("host") == profile["host"] else "")
+        self.note.setText("远程电脑需开启 Wake-on-LAN。保存后可从主页发送唤醒包。")
+
+    def save(self):
+        address = self.mac.text().strip().upper().replace("-", ":")
+        if address and not prefs.valid_mac(address):
+            self.note.setText("请输入有效的单播 MAC 地址，例如 02:11:22:33:44:55。")
+            return
+        profile = self.profiles[self.desktop.currentIndex()]
+        saved = prefs.read().get("wake", {})
+        targets = {p["id"]: saved[p["id"]] for p in self.profiles if p["id"] in saved}
+        if address:
+            targets[profile["id"]] = {"host": profile["host"], "mac": address}
+        else:
+            targets.pop(profile["id"], None)
+        if prefs.remember(self, wake=targets):
+            self.mac.setText(address)
+            self.note.setText("已保存到本机。" if address else "已移除唤醒地址。")
+
+
 class Wired(Controls):
-    def __init__(self):
+    def __init__(self, recovery=None):
         super().__init__("有线网络")
+        self.recovery = recovery
         self.interfaces = QComboBox()
         self.form.addRow("网卡", self.interfaces)
         self.connect_button = button("连接", lambda: self.switch("connect"))
@@ -85,8 +299,24 @@ class Wired(Controls):
 
     def switch(self, operation):
         name, _ = self.interfaces.currentData()
-        self.run("nmcli", ["-w", "25", "device", operation, name],
-                 lambda ok, _: self.refresh() if ok else None, 30000)
+        was_paused = self.recovery and name in self.recovery.paused
+        if self.recovery and operation == "disconnect":
+            self.recovery.paused.add(name)
+
+        def switched(ok, output):
+            if not ok:
+                if self.recovery and not was_paused:
+                    self.recovery.paused.discard(name)
+                return
+            if self.recovery:
+                if operation == "disconnect":
+                    self.recovery.status.emit(f"{name} 已手动断开，重试已暂停。")
+                else:
+                    self.recovery.paused.discard(name)
+                    self.recovery.reset()
+            self.refresh()
+
+        self.run("nmcli", ["-w", "25", "device", operation, name], switched, 30000)
 
 
 class Wireless(Controls):

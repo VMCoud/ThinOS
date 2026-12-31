@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QStackedWidget,
 from config_api import ConfigAPI, endpoint, valid_token
 from editor import Editor, Prompt
 from home import Home
+from network import Recovery, send_wake
 from bluetooth import Reconnect
 from device_policy import security, viewer_policy
 from device import DevicePanel
@@ -51,6 +52,7 @@ class Launcher(QWidget):
         self.active_session = self.session
         self.phones = DeviceHub(self)
         self.reconnect = Reconnect(self)
+        self.recovery = Recovery(self)
         self.phone = ScrcpySession(self.phones, self)
         for handler in (self.session, self.stream, self.phone):
             self.bind_session(handler)
@@ -96,6 +98,7 @@ class Launcher(QWidget):
         self.stack.addWidget(self.home)
         self.root.addWidget(self.stack, 1)
         self.home.openRequested.connect(self.connect_profile)
+        self.home.wakeRequested.connect(self.wake_profile)
         self.home.adminRequested.connect(self.unlock)
         self.home.cancelRequested.connect(self.cancel)
         self.poll_timer = QTimer(self)
@@ -187,7 +190,8 @@ class Launcher(QWidget):
         self.cancel_countdown()
         # Openbox raises a transient dialog's full-screen parent with it.
         panel = self.device_panel = DevicePanel(None if self.busy else self, policy=viewer_policy(self.data),
-                                                reconnect=self.reconnect)
+                                                reconnect=self.reconnect, recovery=self.recovery,
+                                                profiles=self.data["profiles"])
         if self.busy:
             panel.setScreen(self.screen())
 
@@ -310,6 +314,7 @@ class Launcher(QWidget):
             self.phone_dialog.reject()
         self.phones.enable(False)
         self.reconnect.stop()
+        self.recovery.stop()
         self.home.device_button.reader.kill()
         QApplication.instance().removeEventFilter(self)
         self.poll_timer.stop()
@@ -517,6 +522,20 @@ class Launcher(QWidget):
         self.update()
         self.poll()
 
+    def wake_profile(self, pid):
+        self.cancel_countdown()
+        target = prefs.read().get("wake", {}).get(pid)
+        profile = next((p for p in self.data["profiles"] if p["id"] == pid), None)
+        if not target or not profile or target["host"] != profile["host"]:
+            self.home.message("唤醒地址已变更，请重新选择。")
+            return
+        try:
+            send_wake(target["mac"])
+        except (OSError, ValueError):
+            self.home.message("发送失败，请检查本地网络和唤醒地址。")
+        else:
+            self.home.message(f"已向「{profile['name']}」发送唤醒包，请稍后连接。")
+
     def connect_profile(self, profile):
         if self.editor or self.password_box or self.unlock_box or self.device_panel:
             return
@@ -624,6 +643,7 @@ def main():
     apply_style(app)
     window = Launcher(viewer, args.url, Session, args.windowed)
     if not args.windowed and app.platformName() == "xcb":
+        window.recovery.timer.start(5000)
         window.energy = Energy(window)
         window.restore = QProcess(window)
         window.restore.setProcessChannelMode(QProcess.ForwardedChannels)
