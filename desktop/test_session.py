@@ -273,6 +273,14 @@ class SessionTests(unittest.TestCase):
         self.assertNotIn("terminate", proc.calls)
         proc.exit()
 
+    def test_preview_invalidated_on_reconnect(self):
+        from session_manager import Entry
+        entry = Entry({"name": "test"})
+        entry.window = 41
+        entry.preview = object()
+        entry.set_window(0)
+        self.assertIsNone(entry.preview)
+
     def test_background_toolbar_ignores_hot_edge(self):
         bar = session_toolbar.SessionToolbar(None, "host", "Moonlight")
         self.addCleanup(bar.shutdown)

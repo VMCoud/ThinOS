@@ -40,8 +40,14 @@ bool Renderer::present(AVFrame* frame) {
         if (frame->format == AV_PIX_FMT_YUV420P) format = SDL_PIXELFORMAT_IYUV;
     }
     if (format != pixelFormat) {
-        texture.reset(SDL_CreateTexture(device.get(), format, SDL_TEXTUREACCESS_STREAMING, width, height));
-        if (!texture) return false;
+        auto next = SDL_CreateTexture(device.get(), format, SDL_TEXTUREACCESS_STREAMING, width, height);
+        if (!next && format != SDL_PIXELFORMAT_ARGB8888) {
+            format = SDL_PIXELFORMAT_ARGB8888;
+            if (pixelFormat != format)
+                next = SDL_CreateTexture(device.get(), format, SDL_TEXTUREACCESS_STREAMING, width, height);
+        }
+        if (!next && pixelFormat != format) return false;
+        if (next) texture.reset(next);
         pixelFormat = format;
     }
     auto data = frame->data;

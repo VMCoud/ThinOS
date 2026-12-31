@@ -4,6 +4,7 @@
 #include "input.h"
 #include "host.h"
 #include <iostream>
+#include <fstream>
 #include <cerrno>
 
 struct WindowStartup {
@@ -40,7 +41,49 @@ static bool checkWindowStartup(const Options& options) {
     return startup.shown == 1 && startup.ready;
 }
 
-int main() {
+// Optional device check: a single 1080p Annex B IDR, repeated without presenting.
+static bool checkDecode(Options options, const char* path, const char* mode) {
+    std::ifstream input(path, std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(input)), {});
+    if (bytes.empty()) return false;
+    options.decoder = mode;
+    options.config.supportedVideoFormats = compatibleFormats(options, SCM_H264);
+    auto callbacks = videoCallbacks(options);
+    if (callbacks.setup(VIDEO_FORMAT_H264, 1920, 1080, 60, nullptr, 0)) return false;
+    LENTRY entry{};
+    entry.data = bytes.data();
+    entry.length = static_cast<int>(bytes.size());
+    DECODE_UNIT unit{};
+    unit.fullLength = entry.length;
+    unit.frameType = FRAME_TYPE_IDR;
+    unit.bufferList = &entry;
+    for (int i = 0; i < 8; ++i) {
+        if (callbacks.submitDecodeUnit(&unit) != DR_OK) break;
+    }
+    auto stats = takeVideoSample();
+    auto frame = takeFrame();
+    std::cout << decoderName() << " decoded=" << stats.decoded << " replaced=" << stats.replaced << '\n';
+    bool ok = frame && frame->width == 1920 && frame->height == 1080 &&
+              stats.decoded == 8 && stats.replaced == 7 && !videoFailed();
+    if (options.decoder == "hardware") ok = ok && frame->format == AV_PIX_FMT_NV12;
+    if (ok && SDL_Init(SDL_INIT_VIDEO) == 0) {
+        Renderer renderer(options);
+        ok = renderer.present(frame);
+    } else {
+        ok = false;
+    }
+    SDL_Quit();
+    av_frame_free(&frame);
+    callbacks.cleanup();
+    return ok;
+}
+
+int main(int argc, char** argv) {
+    const int both = VIDEO_FORMAT_H264 | VIDEO_FORMAT_H265;
+    if (selectFormats(both, VIDEO_FORMAT_H264, "auto") != VIDEO_FORMAT_H264 ||
+        selectFormats(both, 0, "auto") != both ||
+        selectFormats(both, 0, "hardware") ||
+        selectFormats(both, VIDEO_FORMAT_H264, "software") != both) return 12;
     VideoSample sample;
     if (sample.meanUs() != -1 || sample.kbps(0)) return 9;
     sample = {3000000, 2, 4600, 4};
@@ -49,6 +92,7 @@ int main() {
         "--fps", "60", "--bitrate", "20000", "--video-codec", "auto",
         "--video-decoder", "hardware", "--no-audio", "--absolute-mouse", "--vsync"});
     if (!checkWindowStartup(options)) return 11;
+    if (argc == 3 && !checkDecode(options, argv[1], argv[2])) return 13;
     if (options.audio || !options.absolute || !options.vsync || options.config.width != 1920 ||
         options.config.bitrate != 20000 || options.config.height != 1080) return 1;
     if (formats(options, SCM_H264 | SCM_AV1_MAIN8) != (VIDEO_FORMAT_H264 | VIDEO_FORMAT_AV1_MAIN8)) return 2;

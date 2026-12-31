@@ -221,6 +221,48 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(w.session.stops, 1)
         self.assertIs(w.editor, editor)
 
+    def test_overview_switch_and_cleanup(self):
+        w = self.show()
+        manager = w.sessions
+        self.assertTrue(w.home.overview.isHidden())
+        first, second = w.data["profiles"][:2]
+        manager.add(w.session, first)
+        manager.add(w.stream, second)
+        w.home.overview.click()
+        self.app.processEvents()
+        panel = manager.overview
+        self.assertEqual(len(panel.tiles), 2)
+        QTest.keyClick(panel, Qt.Key_Right)
+        QTest.keyClick(panel, Qt.Key_Return)
+        self.assertIs(w.active_session, w.stream)
+        self.assertIsNone(manager.overview)
+        manager.popup(w.home.overview)
+        QTest.keyClick(manager.overview, Qt.Key_Escape)
+        self.assertIs(w.active_session, w.stream)
+        self.assertEqual(len(manager.entries), 2)
+        manager.popup(w.home.overview)
+        manager.remove(w.session)
+        self.assertNotIn(w.session, manager.overview.tiles)
+        manager.remove(w.stream)
+        self.assertIsNone(manager.overview)
+        self.assertTrue(w.home.overview.isHidden())
+
+    def test_overview_scroll_to_last_session(self):
+        w = self.show(fixture(15))
+        for profile in w.data["profiles"]:
+            w.sessions.add(FakeSession(w), profile)
+        w.home.overview.click()
+        QTest.qWait(20)
+        panel = w.sessions.overview
+        QTest.keyClick(panel, Qt.Key_Left)
+        self.app.processEvents()
+        tile = list(panel.tiles.values())[-1]
+        self.assertIs(panel.focusWidget(), tile)
+        view = panel.scroll.viewport()
+        self.assertTrue(view.rect().contains(tile.mapTo(view, tile.rect().bottomRight())))
+        self.assertEqual(panel.scroll.horizontalScrollBar().maximum(), 0)
+        panel.reject()
+
     def test_parallel_desktops_and_background_exit(self):
         w = self.show()
         first, second = w.data["profiles"][:2]

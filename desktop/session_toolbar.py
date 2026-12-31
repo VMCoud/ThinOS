@@ -178,8 +178,8 @@ class SessionToolbar(QFrame):
         self.disconnect.setObjectName("disconnect")
         row.addWidget(self.info)
         if self.manager:
-            self.switcher = control("切换会话", "switch", lambda: self.manager.popup(self.switcher))
-            self.switcher.setToolTip(("切换会话  " + self.manager.shortcut_label()).strip())
+            self.switcher = control("会话总览", "switch", lambda: self.manager.popup(self.switcher))
+            self.switcher.setToolTip(("会话总览  " + self.manager.shortcut_label()).strip())
             row.addWidget(self.switcher)
         row.addWidget(self.home)
         divider = label("", "separator")
@@ -337,10 +337,11 @@ class SessionToolbar(QFrame):
             duration = "—" if micros < 0 else f"{micros / 1000:.2f} ms"
             self.stats += f"\n解码 {duration}    视频 {kbps / 1000:.2f} Mbps    替换 {replaced} 帧"
         summary = f"{fps} FPS  ·  {delay}"
+        self.summary.ensurePolished()
         width = self.summary.contentsRect().width()
         visible_text = self.summary.fontMetrics().elidedText(summary, Qt.ElideRight, width)
         self.summary.setText(visible_text)
-        self.summary.setToolTip(summary if visible_text != summary else "")
+        self.summary.setToolTip(summary if visible_text != summary else decoder)
         if self.showing_info:
             self.detail.setText(self.details + "\n" + self.stats)
             self._fit()

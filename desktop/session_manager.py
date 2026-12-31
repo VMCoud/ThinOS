@@ -3,11 +3,29 @@ import ctypes as ct
 from dataclasses import dataclass, field
 from struct import pack, unpack_from
 
-from PySide6.QtCore import QObject, QTimer
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtCore import QObject, QTimer, Qt
+from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QApplication, QFrame, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
 from device_policy import security
 from redirection import grants
+from visual import PreviewTile, Sheet, WindowDot, button, label
+
+
+class Extension(ct.Structure):
+    _fields_ = [("name", ct.c_char_p), ("global_id", ct.c_int)]
+
+
+class Request(ct.Structure):
+    _fields_ = [("count", ct.c_size_t), ("ext", ct.POINTER(Extension)),
+                ("opcode", ct.c_ubyte), ("isvoid", ct.c_ubyte)]
+
+
+class Vector(ct.Structure):
+    _fields_ = [("base", ct.c_void_p), ("length", ct.c_size_t)]
+
+
+COMPOSITE = Extension(b"Composite", 0)
 
 
 class XWindows:
@@ -33,6 +51,15 @@ class XWindows:
         lib.xcb_intern_atom_reply.restype = ct.c_void_p
         lib.xcb_get_property_reply.restype = ct.c_void_p
         lib.xcb_poll_for_event.restype = ct.c_void_p
+        lib.xcb_get_geometry_reply.restype = ct.c_void_p
+        lib.xcb_get_image_reply.restype = ct.c_void_p
+        lib.xcb_request_check.restype = ct.c_void_p
+        lib.xcb_wait_for_reply.restype = ct.c_void_p
+        self.redirected = 0
+        lib.xcb_get_extension_data.restype = ct.c_void_p
+        extension = lib.xcb_get_extension_data(self.conn, ct.byref(COMPOSITE))
+        self.composite = bool(extension and ct.c_ubyte.from_address(extension + 8).value
+                              and self.composite_request(0, 0, 4))
         self.atoms = {}
         for name in ("_NET_CLIENT_LIST", "_NET_WM_PID", "_NET_ACTIVE_WINDOW",
                      "WM_STATE", "WM_CHANGE_STATE", "WM_NAME"):
@@ -56,6 +83,78 @@ class XWindows:
             self.lib.xcb_disconnect(self.conn)
             self.conn = None
 
+    def composite_request(self, opcode, window, value):
+        # Composite 0.2+ via libxcb. XCB reserves the two preceding iovecs.
+        payload = ct.create_string_buffer(pack("=III", 0, window, value))
+        vectors = (Vector * 3)()
+        vectors[2] = Vector(ct.addressof(payload), 12)
+        request = Request(1, ct.pointer(COMPOSITE), opcode, int(opcode != 0))
+        seq = self.lib.xcb_send_request(self.conn, 1, ct.byref(vectors[2]), ct.byref(request))
+        if not seq:
+            return False
+        if opcode == 0:
+            reply = self.lib.xcb_wait_for_reply(self.conn, seq, None)
+            if not reply:
+                return False
+            version = unpack_from("=II", ct.string_at(reply, 16), 8)
+            self.free(reply)
+            return version >= (0, 2)
+        error = self.lib.xcb_request_check(self.conn, seq)
+        if error:
+            self.free(error)
+            return False
+        return True
+
+    def redirect(self, window):
+        if window == self.redirected or not self.composite:
+            return
+        if self.redirected:
+            self.composite_request(3, self.redirected, 0)  # UnredirectWindow
+            self.redirected = 0
+        if window and self.composite_request(1, window, 0):  # RedirectAutomatic
+            self.redirected = window
+
+    def capture(self, window):
+        if not window or self.prop(window, "WM_STATE")[:1] != (1,):
+            return None
+        drawable = window
+        if window == self.redirected:
+            drawable = self.lib.xcb_generate_id(self.conn)
+            if not self.composite_request(6, window, drawable):  # NameWindowPixmap
+                return None
+        elif self.prop(self.root, "_NET_ACTIVE_WINDOW")[:1] != (window,):
+            return None
+        try:
+            return self.read_image(drawable)
+        finally:
+            if drawable != window:
+                self.lib.xcb_free_pixmap(self.conn, drawable)
+                self.lib.xcb_flush(self.conn)
+
+    def read_image(self, drawable):
+        lib = self.lib
+        geometry = lib.xcb_get_geometry_reply(self.conn, lib.xcb_get_geometry(self.conn, drawable), None)
+        if not geometry:
+            return None
+        width, height = unpack_from("=HH", ct.string_at(geometry, 20), 16)
+        self.free(geometry)
+        if not width or not height or width * height > 4096 * 2160:
+            return None
+        cookie = lib.xcb_get_image(self.conn, 2, drawable, 0, 0, width, height, -1)
+        reply = lib.xcb_get_image_reply(self.conn, cookie, None)
+        if not reply:
+            return None
+        try:
+            depth = ct.c_ubyte.from_address(reply + 1).value
+            length = ct.c_uint32.from_address(reply + 4).value * 4
+            if depth not in (24, 32) or length != width * height * 4:
+                return None
+            pixels = (ct.c_ubyte * length).from_address(reply + 32)
+            image = QImage(pixels, width, height, width * 4, QImage.Format_RGB32)
+            return image.scaled(496, 278, Qt.KeepAspectRatio, Qt.FastTransformation).copy()
+        finally:
+            self.free(reply)
+
     def grab_keys(self):
         symbols = ct.CDLL("libxcb-keysyms.so.1")
         symbols.xcb_key_symbols_alloc.restype = ct.c_void_p
@@ -73,7 +172,6 @@ class XWindows:
                 self.keys[key] = delta
         symbols.xcb_key_symbols_free(table)
         # Some desktop environments reserve Ctrl+Alt+arrows for workspaces.
-        self.lib.xcb_request_check.restype = ct.c_void_p
         grabbed = []
         for key in self.keys:
             cookie = self.lib.xcb_grab_key_checked(self.conn, 0, self.root, self.modifiers, key, 1, 1)
@@ -155,6 +253,109 @@ class Entry:
     state: str = "连接中"
     window: int = 0
     stopping: bool = False
+    preview: QImage | None = None
+
+    def set_window(self, window):
+        if self.window != window:
+            self.preview = None
+            self.window = window
+
+
+class Overview(Sheet):
+    def __init__(self, manager, screen):
+        super().__init__(None, Qt.Popup | Qt.FramelessWindowHint)
+        self.setObjectName("overview")
+        self.setWindowTitle("会话总览")
+        self.manager = manager
+        self.tiles = {}
+        self.bounds = screen.availableGeometry()
+        self.setScreen(screen)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 20)
+        layout.setSpacing(12)
+        header = QHBoxLayout()
+        header.addWidget(WindowDot("关闭", "#ff5f57", "close", self.reject))
+        header.addSpacing(6)
+        header.addWidget(label("会话总览", "section"))
+        header.addStretch()
+        if manager.owner.busy:
+            header.addWidget(button("返回主页", self.home))
+        layout.addLayout(header)
+        self.scroll = QScrollArea()
+        self.scroll.setObjectName("settingsScroll")
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        body = QWidget()
+        body.setObjectName("settingsPage")
+        self.grid = QGridLayout(body)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(12)
+        self.scroll.setWidget(body)
+        layout.addWidget(self.scroll)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(manager.preview_active)
+        self.timer.start(500)
+        self.rebuild()
+
+    def rebuild(self):
+        owner = self.manager.owner
+        handlers = [h for h, e in self.manager.entries.items() if not e.stopping]
+        if not handlers:
+            self.reject()
+            return
+        selected = next((h for h, tile in self.tiles.items() if tile.hasFocus()), owner.active_session)
+        for tile in self.tiles.values():
+            self.grid.removeWidget(tile)
+            tile.hide()
+            tile.deleteLater()
+        self.tiles.clear()
+        self.columns = min(len(handlers), 3, max(1, (self.bounds.width() - 80) // 280))
+        rows = (len(handlers) + self.columns - 1) // self.columns
+        for index, handler in enumerate(handlers):
+            entry = self.manager.entries[handler]
+            protocol = "Moonlight" if "moonlight" in entry.profile else "RDP"
+            if handler is owner.phone:
+                protocol = "Android"
+            tile = PreviewTile(entry, protocol, owner.busy and owner.active_session is handler)
+            tile.clicked.connect(lambda checked=False, h=handler: self.choose(h))
+            self.tiles[handler] = tile
+            self.grid.addWidget(tile, *divmod(index, self.columns))
+        height = min(rows * 214 + 78, self.bounds.height() - 48)
+        self.resize(self.columns * 280 + (50 if height < rows * 214 + 78 else 28), height)
+        self.move(self.bounds.center() - self.rect().center())
+        self.grid.activate()
+        self.focus_tile(self.tiles.get(selected, self.tiles[handlers[0]]))
+
+    def focus_tile(self, tile):
+        tile.setFocus()
+        self.scroll.ensureWidgetVisible(tile, 0, 4)
+
+    def keyPressEvent(self, event):
+        keys = {Qt.Key_Left: -1, Qt.Key_Right: 1, Qt.Key_Up: -self.columns, Qt.Key_Down: self.columns}
+        tiles = list(self.tiles.values())
+        current = self.focusWidget()
+        if event.key() in keys and tiles:
+            index = tiles.index(current) if current in tiles else 0
+            self.focus_tile(tiles[(index + keys[event.key()]) % len(tiles)])
+        elif event.key() in (Qt.Key_Return, Qt.Key_Enter) and current in tiles:
+            current.click()
+        else:
+            super().keyPressEvent(event)
+
+    def home(self):
+        self.manager.home()
+
+    def choose(self, handler):
+        self.manager.switch(handler)
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        if self.manager.overview is self:
+            self.manager.overview = None
+            if self.manager.x:
+                self.manager.x.redirect(0)
+        super().hideEvent(event)
+        self.deleteLater()
 
 
 class SessionManager(QObject):
@@ -162,6 +363,7 @@ class SessionManager(QObject):
         super().__init__(owner)
         self.owner = owner
         self.entries = {}
+        self.overview = None
         self.x = None
         self.poll = QTimer(self)
         self.poll.timeout.connect(self.track)
@@ -185,6 +387,9 @@ class SessionManager(QObject):
 
     def update_cards(self):
         self.owner.home.set_sessions({e.profile["id"]: e.state for e in self.entries.values()})
+        if self.overview:
+            self.overview.rebuild()
+            self.preview_active()
 
     def set_state(self, handler, state):
         entry = self.entries.get(handler)
@@ -204,21 +409,25 @@ class SessionManager(QObject):
         for handler, entry in self.entries.items():
             window = windows.get(handler, 0)
             foreground = self.owner.busy and handler is self.owner.active_session
-            if window and window != entry.window:
+            previous = entry.window
+            entry.set_window(window)
+            if window and window != previous:
                 if "moonlight" not in entry.profile:
                     self.set_state(handler, "已连接")
                 if foreground and not QApplication.activeModalWidget() and not entry.stopping:
                     self.x.activate(window)
-            elif entry.window and not window and "moonlight" not in entry.profile:
+            elif previous and not window and "moonlight" not in entry.profile:
                 self.set_state(handler, "重连中")
             if window and not foreground:
                 # SDL may replace _NET_WM_STATE even while the window is iconic.
                 if self.x.prop(window, "WM_STATE")[:1] != (3,):
                     self.x.minimize(window)
-            entry.window = window
 
     def background(self):
         owner = self.owner
+        from_overview = self.overview is not None
+        if self.overview:
+            self.overview.accept()
         if not owner.busy:
             return
         handler = owner.active_session
@@ -229,6 +438,10 @@ class SessionManager(QObject):
         if bar:
             bar.set_foreground(False)
         if self.x and entry.window:
+            if not from_overview and not entry.stopping and self.x.windows([handler]).get(handler) == entry.window:
+                snapshot = self.x.capture(entry.window)
+                if snapshot is not None:
+                    entry.preview = snapshot
             self.x.minimize(entry.window)
         owner.busy = owner.stopping = False
 
@@ -249,6 +462,8 @@ class SessionManager(QObject):
             return
         if owner.busy and owner.active_session is not handler:
             self.background()
+        elif self.overview:
+            self.overview.accept()
         owner.active_session = handler
         owner.begin_connection(entry.profile["name"] + " · " + entry.state)
         bar = getattr(handler, "toolbar", None)
@@ -268,19 +483,39 @@ class SessionManager(QObject):
         self.switch(choices[index])
 
     def popup(self, button):
-        menu = QMenu(button)
-        for handler, entry in self.entries.items():
-            title = entry.profile["name"].replace("&", "&&")
-            if handler is not self.owner.phone:
-                protocol = "Moonlight" if "moonlight" in entry.profile else "RDP"
-                title = f"{title}  ·  {protocol}"
-            action = menu.addAction(f"{title}    {entry.state}")
-            action.setCheckable(True)
-            action.setChecked(handler is self.owner.active_session and self.owner.busy)
-            action.setEnabled(not entry.stopping)
-            action.triggered.connect(lambda checked, h=handler: self.switch(h))
-        menu.aboutToHide.connect(menu.deleteLater)
-        menu.popup(button.mapToGlobal(button.rect().bottomLeft()))
+        if self.overview or self.owner.editor or QApplication.activeModalWidget():
+            return
+        if not any(not entry.stopping for entry in self.entries.values()):
+            return
+        self.overview = Overview(self, button.screen())
+        self.preview_active()
+        self.overview.show()
+        self.overview.raise_()
+
+    def preview_active(self):
+        panel = self.overview
+        handler = self.owner.active_session
+        if not panel or not self.x or not self.owner.busy or handler not in panel.tiles:
+            return
+        entry = self.entries[handler]
+        tile = panel.tiles[handler]
+        window = self.x.windows([handler]).get(handler, 0)
+        if window != entry.window:
+            tile.live = False
+            tile.update()
+            return
+        self.x.redirect(window)
+        # Without redirection a covered X11 window can return black pixels.
+        # Keep the unobscured snapshot taken before opening the popup.
+        if panel.isVisible() and not self.x.redirected:
+            tile.live = False
+            tile.update()
+            return
+        image = self.x.capture(window)
+        tile.live = image is not None and self.x.redirected == window
+        if image is not None:
+            entry.preview = image
+        tile.update()
 
     def stop(self, handler):
         entry = self.entries.get(handler)
@@ -291,6 +526,8 @@ class SessionManager(QObject):
             handler.stop()
 
     def stop_all(self):
+        if self.overview:
+            self.overview.reject()
         for handler in list(self.entries):
             self.stop(handler)
 

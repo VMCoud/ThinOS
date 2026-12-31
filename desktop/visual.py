@@ -173,7 +173,7 @@ QSpinBox::up-arrow {
 QScrollBar:vertical { background: transparent; width: 9px; }
 QScrollBar::handle:vertical { background: $track; border-radius: 4px; min-height: 28px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QDialog#deviceSettings { background: $base; border: 1px solid $border; border-radius: 15px; }
+QDialog#deviceSettings, QDialog#overview { background: $base; border: 1px solid $border; border-radius: 15px; }
 QFrame#deviceSidebar { background: $sidebar; border-right: 1px solid $rule; }
 QFrame#deviceHeader { background: $glass; border-bottom: 1px solid $rule; }
 QLabel#networkStatus { background: $field; color: $muted; border-radius: 8px; padding: 8px 10px; font-size: 13px; }
@@ -723,6 +723,63 @@ class EmptyArt(QWidget):
             monitor(p, 55, 4, 98)
             p.setOpacity(1)
             monitor(p, 5, 26, 110)
+
+
+class PreviewTile(QPushButton):
+    def __init__(self, entry, protocol, active):
+        super().__init__()
+        self.entry = entry
+        self.protocol = protocol
+        self.active = active
+        self.live = False
+        self.setFixedSize(268, 202)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAutoDefault(False)
+        self.setAccessibleName(f"{entry.profile['name']} · {protocol}")
+        self.setToolTip(self.accessibleName())
+
+    def paintEvent(self, event):
+        theme = colors(self.palette().windowText().color().lightness() < 128)
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.setPen(stroke(theme["focus"], 2.5) if self.hasFocus() else stroke(theme["rule"], 1))
+            p.setBrush(QColor(theme["hover" if self.underMouse() else "panel"]))
+            p.drawRoundedRect(QRectF(2, 2, 264, 198), 14, 14)
+            frame = QRectF(10, 10, 248, 139)
+            clip = QPainterPath()
+            clip.addRoundedRect(frame, 8, 8)
+            p.save()
+            p.setClipPath(clip)
+            image = self.entry.preview
+            if image is None:
+                p.fillRect(frame, QColor(theme["control"]))
+                icon("phone" if self.protocol == "Android" else "desktop", theme["accent"]).paint(
+                    p, 114, 59, 40, 40)
+            else:
+                p.fillRect(frame, QColor("#141416"))
+                target = QRectF(image.rect())
+                target.setSize(target.size().scaled(frame.size(), Qt.KeepAspectRatio))
+                target.moveCenter(frame.center())
+                p.drawImage(target, image)
+            p.restore()
+            p.setFont(font(15, QFont.Weight.DemiBold))
+            p.setPen(QColor(theme["ink"]))
+            title = p.fontMetrics().elidedText(self.entry.profile["name"], Qt.ElideRight, 190)
+            p.drawText(QRectF(14, 152, 192, 22), LEFT, title)
+            p.setFont(font(12))
+            p.setPen(QColor(theme["muted"]))
+            p.drawText(QRectF(14, 174, 235, 20), LEFT, f"{self.protocol}  ·  {self.entry.state}")
+            if self.active:
+                p.setPen(QColor(theme["accent"]))
+                p.drawText(QRectF(210, 152, 44, 22), ALIGN.AlignRight | ALIGN.AlignVCenter, "当前")
+            if image is not None:
+                p.setPen(NONE)
+                p.setBrush(QColor(0, 0, 0, 165))
+                badge = QRectF(18, 18, 46, 22)
+                p.drawRoundedRect(badge, 11, 11)
+                p.setPen(QColor("white"))
+                p.drawText(badge, CENTER, "实时" if self.live else "快照")
 
 
 class Card(QPushButton):

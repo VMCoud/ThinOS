@@ -131,12 +131,20 @@ int stream(Options options) {
     std::cout << "CONNECTED" << std::endl;
     Stats stats;
     bool active = true;
+    bool minimized = false;
     uint64_t next = 0;
     while (active && !stopRequested && !ended && !videoFailed()) {
         SDL_Event event;
-        while (active && SDL_PollEvent(&event)) active = input.handle(event, renderer.viewport(), options.stats);
+        while (active && SDL_PollEvent(&event)) {
+            if (event.type == SDL_WINDOWEVENT) {
+                if (event.window.event == SDL_WINDOWEVENT_MINIMIZED) minimized = true;
+                if (event.window.event == SDL_WINDOWEVENT_RESTORED ||
+                    event.window.event == SDL_WINDOWEVENT_SHOWN) minimized = false;
+            }
+            active = input.handle(event, renderer.viewport(), options.stats);
+        }
         auto now = LiGetMicroseconds();
-        AVFrame* frame = now >= next ? takeFrame() : nullptr;
+        AVFrame* frame = !minimized && now >= next ? takeFrame() : nullptr;
         const bool presenting = frame != nullptr;
         if (frame) {
             bool ok = renderer.present(frame);
@@ -146,7 +154,7 @@ int stream(Options options) {
                 break;
             }
             if (options.pacing) next = now + 1000000/options.config.fps;
-        } else SDL_Delay(1);
+        } else SDL_Delay(minimized ? 12 : 1);
         stats.tick(presenting, options.stats);
     }
     LiStopConnection();

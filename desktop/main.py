@@ -99,6 +99,7 @@ class Launcher(QWidget):
         self.root.addWidget(self.stack, 1)
         self.home.openRequested.connect(self.connect_profile)
         self.home.wakeRequested.connect(self.wake_profile)
+        self.home.overviewRequested.connect(self.show_overview)
         self.home.adminRequested.connect(self.unlock)
         self.home.cancelRequested.connect(self.cancel)
         self.poll_timer = QTimer(self)
@@ -293,6 +294,8 @@ class Launcher(QWidget):
                     self.lock("管理已超时，已锁定")
                     return True
                 self.deadline = monotonic() + self.idle_seconds
+        if kind == QEvent.Type.KeyPress and self.sessions.overview:
+            return False
         if kind == QEvent.Type.KeyPress and not QApplication.activeModalWidget():
             if event.key() == Qt.Key.Key_Escape:
                 self.cancel()
@@ -521,6 +524,10 @@ class Launcher(QWidget):
         self.home.message(message)
         self.update()
         self.poll()
+
+    def show_overview(self):
+        self.cancel_countdown()
+        self.sessions.popup(self.home.overview)
 
     def wake_profile(self, pid):
         self.cancel_countdown()

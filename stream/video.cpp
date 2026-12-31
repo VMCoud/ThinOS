@@ -19,24 +19,40 @@ std::atomic<bool> failed{false}, hardware{false};
 const Options* options;
 int decodeErrors;
 int hardwareFormats;
+int streamFormat;
+std::atomic<bool> fallbackRequested{false};
 
-int probeHardware() {
+const AVCodec* hardwareCodec(AVCodecID id) {
+    auto codec = id == AV_CODEC_ID_AV1 ? avcodec_find_decoder_by_name("av1") : avcodec_find_decoder(id);
+    if (!codec) return nullptr;
+    for (int index = 0; auto config = avcodec_get_hw_config(codec, index); ++index)
+        if (config->device_type == AV_HWDEVICE_TYPE_VAAPI &&
+            (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX)) return codec;
+    return nullptr;
+}
+
+int probeHardware(const Options& settings) {
     AVBufferRef* device = nullptr;
     if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, nullptr, nullptr, 0) < 0)
         return 0;
     auto context = reinterpret_cast<AVHWDeviceContext*>(device->data);
     auto display = static_cast<AVVAAPIDeviceContext*>(context->hwctx)->display;
-    auto supports = [display](VAProfile profile) {
-        VAConfigAttrib attribute{};
-        attribute.type = VAConfigAttribRTFormat;
-        return vaGetConfigAttributes(display, profile, VAEntrypointVLD, &attribute, 1) == VA_STATUS_SUCCESS &&
-               attribute.value != VA_ATTRIB_NOT_SUPPORTED;
+    auto supports = [&](VAProfile profile, AVCodecID id, unsigned pixelFormat) {
+        VAConfigAttrib attrs[] = {{VAConfigAttribRTFormat, 0}, {VAConfigAttribMaxPictureWidth, 0},
+                                  {VAConfigAttribMaxPictureHeight, 0}};
+        if (!hardwareCodec(id) || vaGetConfigAttributes(display, profile, VAEntrypointVLD, attrs, 3)
+                                  != VA_STATUS_SUCCESS) return false;
+        auto fits = [](unsigned limit, int size) {
+            return !limit || limit == VA_ATTRIB_NOT_SUPPORTED || limit >= static_cast<unsigned>(size);
+        };
+        return attrs[0].value != VA_ATTRIB_NOT_SUPPORTED && (attrs[0].value & pixelFormat) &&
+               fits(attrs[1].value, settings.config.width) && fits(attrs[2].value, settings.config.height);
     };
     int result = 0;
-    if (supports(VAProfileH264High)) result |= VIDEO_FORMAT_H264;
-    if (supports(VAProfileHEVCMain)) result |= VIDEO_FORMAT_H265;
-    if (supports(VAProfileHEVCMain444)) result |= VIDEO_FORMAT_H265_REXT8_444;
-    if (supports(VAProfileAV1Profile0)) result |= VIDEO_FORMAT_AV1_MAIN8;
+    if (supports(VAProfileH264High, AV_CODEC_ID_H264, VA_RT_FORMAT_YUV420)) result |= VIDEO_FORMAT_H264;
+    if (supports(VAProfileHEVCMain, AV_CODEC_ID_HEVC, VA_RT_FORMAT_YUV420)) result |= VIDEO_FORMAT_H265;
+    if (supports(VAProfileHEVCMain444, AV_CODEC_ID_HEVC, VA_RT_FORMAT_YUV444)) result |= VIDEO_FORMAT_H265_REXT8_444;
+    if (supports(VAProfileAV1Profile0, AV_CODEC_ID_AV1, VA_RT_FORMAT_YUV420)) result |= VIDEO_FORMAT_AV1_MAIN8;
     av_buffer_unref(&device);
     return result;
 }
@@ -57,41 +73,58 @@ void cleanup() {
     av_frame_free(&latest);
 }
 
-int setup(int format, int width, int height, int, void*, int) {
-    if (!(format & options->config.supportedVideoFormats)) return -1;
+bool openDecoder(int format, int width, int height, bool tryHardware) {
     AVCodecID id = format & VIDEO_FORMAT_MASK_AV1 ? AV_CODEC_ID_AV1 :
                    format & VIDEO_FORMAT_MASK_H265 ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264;
-    bool tryHardware = (hardwareFormats & format) != 0;
-    const AVCodec* codec = tryHardware && id == AV_CODEC_ID_AV1 ?
-                           avcodec_find_decoder_by_name("av1") : avcodec_find_decoder(id);
-    if (!codec) return -1;
+    const AVCodec* codec = tryHardware ? hardwareCodec(id) : avcodec_find_decoder(id);
+    if (!codec) return false;
     decoder = avcodec_alloc_context3(codec);
-    if (!decoder) return -1;
+    if (!decoder) return false;
     decoder->width = width;
     decoder->height = height;
     decoder->flags |= AV_CODEC_FLAG_LOW_DELAY;
     decoder->thread_type = FF_THREAD_SLICE;
-    decoder->thread_count = 4;
+    decoder->thread_count = tryHardware ? 1 : 4;
     if (tryHardware) {
-        bool supported = false;
-        for (int index = 0; auto config = avcodec_get_hw_config(codec, index); ++index)
-            if (config->device_type == AV_HWDEVICE_TYPE_VAAPI) supported = true;
-        if (supported && av_hwdevice_ctx_create(&decoder->hw_device_ctx, AV_HWDEVICE_TYPE_VAAPI,
-                                               nullptr, nullptr, 0) == 0)
-            decoder->get_format = chooseFormat;
-        else if (options->decoder == "hardware") {
+        if (av_hwdevice_ctx_create(&decoder->hw_device_ctx, AV_HWDEVICE_TYPE_VAAPI,
+                                   nullptr, nullptr, 0) < 0) {
             cleanup();
-            return -1;
+            return false;
         }
+        decoder->get_format = chooseFormat;
     }
     if (avcodec_open2(decoder, codec, nullptr) < 0) {
         cleanup();
-        return -1;
+        return false;
     }
-    return 0;
+    return true;
+}
+
+int setup(int format, int width, int height, int, void*, int) {
+    if (!(format & options->config.supportedVideoFormats)) return -1;
+    streamFormat = format;
+    decodeErrors = 0;
+    hardware = false;
+    failed = false;
+    fallbackRequested = false;
+    if ((hardwareFormats & format) && openDecoder(format, width, height, true)) return 0;
+    return options->decoder != "hardware" && openDecoder(format, width, height, false) ? 0 : -1;
 }
 
 int submit(PDECODE_UNIT unit) {
+    // Reopen only on the decoder thread, never from the presentation thread.
+    if (failed || !decoder) return DR_NEED_IDR;
+    if (fallbackRequested.exchange(false) && decoder->hw_device_ctx) {
+        int width = decoder->width, height = decoder->height;
+        cleanup();
+        hardware = false;
+        decodeErrors = 0;
+        if (!openDecoder(streamFormat, width, height, false)) {
+            failed = true;
+            return DR_NEED_IDR;
+        }
+        if (unit->frameType != FRAME_TYPE_IDR) return DR_NEED_IDR;
+    }
     if (unit->fullLength <= 0 || unit->fullLength > 64*1024*1024) return DR_NEED_IDR;
     AVPacket* packet = av_packet_alloc();
     if (!packet || av_new_packet(packet, unit->fullLength) < 0) {
@@ -124,13 +157,7 @@ int submit(PDECODE_UNIT unit) {
             break;
         }
         hardware = frame->format == AV_PIX_FMT_VAAPI;
-        if (hardware) {
-            AVFrame* cpu = av_frame_alloc();
-            status = cpu ? av_hwframe_transfer_data(cpu, frame, 0) : AVERROR(ENOMEM);
-            av_frame_free(&frame);
-            frame = cpu;
-        }
-        if (status < 0 || (!hardware && options->decoder == "hardware")) {
+        if (!hardware && options->decoder == "hardware") {
             av_frame_free(&frame);
             failed = true;
             return DR_NEED_IDR;
@@ -145,18 +172,23 @@ int submit(PDECODE_UNIT unit) {
         av_frame_free(&latest);
         latest = frame;
     }
-    if (++decodeErrors >= 3) failed = true;
+    if (++decodeErrors >= 3) {
+        if (decoder->hw_device_ctx && options->decoder == "auto") fallbackRequested = true;
+        else failed = true;
+    }
     return DR_NEED_IDR;
 }
 }
 
+int selectFormats(int available, int accelerated, const std::string& mode) {
+    accelerated &= available;
+    if (mode == "software" || (mode == "auto" && !accelerated)) return available;
+    return accelerated;
+}
+
 int compatibleFormats(const Options& settings, int modes) {
-    int available = formats(settings, modes);
-    hardwareFormats = settings.decoder == "software" ? 0 : probeHardware();
-    int accelerated = available & hardwareFormats;
-    if (settings.decoder == "hardware" || (settings.codec == "auto" && accelerated))
-        return accelerated;
-    return available;
+    hardwareFormats = settings.decoder == "software" ? 0 : probeHardware(settings);
+    return selectFormats(formats(settings, modes), hardwareFormats, settings.decoder);
 }
 
 VideoSample takeVideoSample() {
@@ -167,10 +199,22 @@ VideoSample takeVideoSample() {
 }
 
 AVFrame* takeFrame() {
-    std::lock_guard<std::mutex> guard(frameLock);
-    auto frame = latest;
-    latest = nullptr;
-    return frame;
+    AVFrame* frame;
+    {
+        std::lock_guard<std::mutex> guard(frameLock);
+        frame = latest;
+        latest = nullptr;
+    }
+    if (!frame || frame->format != AV_PIX_FMT_VAAPI) return frame;
+    // Only download the selected surface. Superseded frames stay on the GPU.
+    AVFrame* cpu = av_frame_alloc();
+    if (!cpu || av_hwframe_transfer_data(cpu, frame, 0) < 0) {
+        av_frame_free(&cpu);
+        if (options->decoder == "auto") fallbackRequested = true;
+        else failed = true;
+    }
+    av_frame_free(&frame);
+    return cpu;
 }
 
 bool videoFailed() { return failed; }

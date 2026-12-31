@@ -29,6 +29,11 @@ class MoonlightTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+        if sys.platform == "win32":
+            from PySide6.QtGui import QFontDatabase
+            if not QFontDatabase.families():
+                from test_desktop import application
+                cls.app = application()
 
     def setUp(self):
         self.profile = dict(id="testmoon", host="pc.test", name="工作站", moonlight=defaults())
@@ -138,6 +143,7 @@ class MoonlightTests(unittest.TestCase):
             proc.readyReadStandardOutput.emit()
         bar.show()
         self.assertEqual(bar.summary.text(), "60 FPS  ·  3 ms")
+        self.assertIn("VA-API", bar.summary.toolTip())
         self.assertIsNone(bar.overlay)
         bar.info.click()
         self.assertIn("VA-API", bar.detail.text())

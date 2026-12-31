@@ -15,6 +15,7 @@ class Home(QWidget):
     openRequested = Signal(dict)
     phoneRequested = Signal(str)
     wakeRequested = Signal(str)
+    overviewRequested = Signal()
     adminRequested = Signal()
     cancelRequested = Signal()
 
@@ -38,6 +39,9 @@ class Home(QWidget):
         row = QHBoxLayout()
         row.addWidget(label("远程桌面", "libraryTitle"))
         row.addStretch()
+        self.overview = button("会话总览", self.overviewRequested.emit, glyph="desktop")
+        self.overview.hide()
+        row.addWidget(self.overview)
         self.wake_button = QPushButton("唤醒电脑")
         self.wake_button.setCursor(Qt.PointingHandCursor)
         self.wake_button.setMenu(QMenu(self.wake_button))
@@ -240,6 +244,7 @@ class Home(QWidget):
 
     def set_sessions(self, states):
         self.sessions = states
+        self.overview.setVisible(bool(states))
         for card in self.cards:
             card.session_state = states.get(card.profile["id"], "")
             card.update()
