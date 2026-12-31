@@ -394,6 +394,8 @@ def session():
     import protection
     runpy.run_path(str(ROOT / "desktop/cursor_theme.py"))["configure"](True)
     os.environ["QT_QPA_PLATFORM"] = "xcb"
+    if Path("/usr/share/plymouth/themes/thinos/logo.png").is_file():
+        runpy.run_path(str(ROOT / "deploy/start"))["show_boot_background"]()
     reason = ""
     with subprocess.Popen(["/usr/bin/openbox", "--sm-disable", "--config-file", WM]) as wm:
         try:
@@ -446,7 +448,7 @@ def main():
             time.sleep(2)
         os.execl("/usr/bin/startx", "startx", str(SCRIPT), "session", "--",
                  "/usr/bin/Xorg", ":0", "vt1", "-keeptty", "-nolisten", "tcp",
-                 "-config", "thinos.conf")
+                 "-background", "none", "-config", "thinos.conf")
     else:
         sys.exit("Login only on tty1.")
 

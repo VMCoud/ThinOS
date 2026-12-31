@@ -87,6 +87,8 @@ def boot(work, options):
             last = -10
             bars = set()
             desktop = 0
+            last_frame = None
+            changed = 0
             while time.monotonic() - start < (660 if installing else 100):
                 elapsed = int(time.monotonic() - start)
                 if proc.poll() is not None:
@@ -98,6 +100,10 @@ def boot(work, options):
                     last = elapsed
                     lines = (work / "serial").read_text(errors="replace").splitlines()
                     print("Elapsed", elapsed, lines[-1][:160] if lines else "")
+                    if installing:
+                        for line in lines[-100:]:
+                            if "E: " in line or "failed with" in line:
+                                print(line[:300])
                 try:
                     qmp(stream, "screendump", filename="frame.ppm")
                 except (OSError, ValueError):
@@ -106,7 +112,13 @@ def boot(work, options):
                     raise
                 with Image.open(work / "frame.ppm") as frame:
                     if installing:
+                        preview = frame.resize((160, 120)).tobytes()
+                        if preview != last_frame:
+                            changed = elapsed
+                            last_frame = preview
                         frame.save(EVIDENCE / "installer.png")
+                        if elapsed - changed > 100:
+                            raise TimeoutError("Installer screen stalled")
                         time.sleep(3)
                         continue
                     w, h = frame.size
