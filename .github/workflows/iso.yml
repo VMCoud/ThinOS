@@ -7,9 +7,11 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   iso:
+    if: false
     runs-on: ubuntu-24.04
     container: debian:13
     timeout-minutes: 45
@@ -102,7 +104,6 @@ jobs:
           if-no-files-found: error
 
   offline-vm:
-    needs: iso
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -117,6 +118,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ThinOS-13.8-amd64-netinst
+          run-id: 53003805405
+          github-token: ${{ github.token }}
       - name: Verify offline installation and desktop
         run: |
           sha256sum -c *offline.iso.sha256

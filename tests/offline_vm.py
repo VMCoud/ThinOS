@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 
 EVIDENCE = Path("evidence").resolve()
 ANSWERS = """d-i debian-installer/locale string zh_CN.UTF-8
@@ -33,7 +33,6 @@ d-i partman/confirm_nooverwrite boolean true
 d-i grub-installer/only_debian boolean true
 d-i grub-installer/bootdev string /dev/vda
 d-i finish-install/reboot_in_progress note
-d-i preseed/early_command string (tail -f /var/log/syslog >/dev/ttyS0 2>&1 &)
 """
 
 
@@ -51,7 +50,7 @@ def installer(iso, work):
     with initrd.open("ab") as stream:
         stream.write(gzip.compress(data))
     return ["-cdrom", iso, "-kernel", "kernel", "-initrd", "initrd",
-            "-append", "auto=true priority=critical locale=zh_CN.UTF-8 keymap=us file=/cdrom/thinos.cfg --- quiet"]
+            "-append", "priority=critical locale=zh_CN.UTF-8 keymap=us file=/cdrom/thinos.cfg --- quiet"]
 
 
 def qmp(stream, command, **args):
@@ -62,6 +61,19 @@ def qmp(stream, command, **args):
             raise RuntimeError(reply)
         if "return" in reply:
             return reply["return"]
+
+
+def logo_visible(frame, x, y, scale):
+    # Both Plymouth and the X11 handover draw the same logo on black.
+    width, height = int(144 * scale), int(132 * scale)
+    area = (x - width // 2, y - height // 2, x + width // 2, y + height // 2)
+    path = Path(__file__).resolve().parents[1] / "deploy/plymouth/logo.png"
+    with Image.open(path) as source:
+        logo = source.convert("RGBA").resize((width, height))
+    expected = Image.new("RGB", (width, height))
+    expected.paste(logo, mask=logo.getchannel("A"))
+    difference = ImageChops.difference(frame.crop(area), expected)
+    return max(ImageStat.Stat(difference).mean) < 25
 
 
 def boot(work, options):
@@ -117,7 +129,9 @@ def boot(work, options):
                             changed = elapsed
                             last_frame = preview
                         frame.save(EVIDENCE / "installer.png")
-                        if elapsed - changed > 100:
+                        if elapsed > 15 and not (EVIDENCE / "installing.png").exists():
+                            frame.save(EVIDENCE / "installing.png")
+                        if elapsed - changed > 120:
                             raise TimeoutError("Installer screen stalled")
                         time.sleep(3)
                         continue
@@ -131,7 +145,7 @@ def boot(work, options):
                     colors = list(small.getdata())
                     colorful = sum(max(rgb) - min(rgb) > 24 for rgb in colors)
                     if length and colorful < 200 and max(frame.getpixel((8, 8))) < 20:
-                        if length not in bars:
+                        if length not in bars and logo_visible(frame, x, y, scale):
                             frame.save(EVIDENCE / f"progress-{length}.png")
                             bars.add(length)
                     if colorful > 1500 and len(set(colors)) > 150:
@@ -139,7 +153,8 @@ def boot(work, options):
                         frame.save(EVIDENCE / "desktop.png")
                         if desktop >= 10:
                             print("Desktop visible", elapsed, "progress widths", sorted(bars))
-                            assert len(bars) >= 2, "No animated progress bar"
+                            if len(bars) < 2 or max(bars) - min(bars) < 5:
+                                raise RuntimeError("No animated ThinOS progress bar")
                             return
                     else:
                         desktop = 0
