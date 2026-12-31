@@ -203,7 +203,7 @@ class Session(QObject):
         self._mode = TITLES[performance.mode]
         self._endpoint = (f"服务器  {profile['host']}:{profile['port']}\n"
                           f"断线重连  {performance.retries} 次    "
-                          f"动态分辨率  {'开启' if performance.dynamic else '关闭'}\n"
+                          f"屏幕  {'多屏' if performance.multimon else '单屏'} · {performance.scale}%    动态分辨率  {'开启' if performance.dynamic and not performance.multimon else '关闭'}\n"
                           f"音频播放  {'开启' if profile['audio'] else '关闭'}    "
                           f"剪贴板  {'开启' if '-clipboard' not in args else '关闭'}")
         self.status.emit("正在启动远程桌面…")

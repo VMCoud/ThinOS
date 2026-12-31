@@ -19,7 +19,7 @@ class ReleaseTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.out = self.root / "release"
         self.archive = self.out / "ThinOS-linux-amd64.tar.gz"
-        for f in ("deploy/manager.py", "deploy/update.py", "deploy/device-policy.py", "README.md", "deploy/start", "deploy/preview.sh", "deploy/smoke.py",
+        for f in ("deploy/protect.sh", "deploy/manager.py", "deploy/update.py", "deploy/device-policy.py", "README.md", "deploy/start", "deploy/preview.sh", "deploy/smoke.py",
                   "deploy/ROLLBACK.sh", "deploy/package.py", "deploy/kiosk.py", "deploy/admin.py"):
             self.write(f, (ROOT / f).read_bytes())
         self.write("deploy/build-stream.sh", (ROOT / "deploy/build-stream.sh").read_bytes())
@@ -110,6 +110,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         original = self.archive.read_bytes()
         with tarfile.open(self.archive) as tar:
+            self.assertIn("ThinOS-linux/desktop/software.py", tar.getnames())
+            self.assertIn("ThinOS-linux/deploy/protect.sh", tar.getnames())
             self.assertIn("ThinOS-linux/desktop/protection.py", tar.getnames())
             self.assertEqual(tar.getmember("ThinOS-linux/deploy/start").mode, 0o755)
             self.assertEqual(tar.getmember("ThinOS-linux/deploy/kiosk.py").mode, 0o755)

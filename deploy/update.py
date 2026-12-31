@@ -19,6 +19,22 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat,
 
 ROOT = Path(__file__).resolve().parents[1]
 LIMIT = 256 << 20
+OFFICIAL = bytes.fromhex("a8b124defa6157095d5c62b01db9f848227725e6f502c239c2a0f73de46220dd")
+
+
+def signed_version(blob):
+    if len(blob) > LIMIT:
+        raise ValueError("升级包过大")
+    Ed25519PublicKey.from_public_bytes(OFFICIAL).verify(blob[:64], blob[64:])
+    with tarfile.open(fileobj=io.BytesIO(blob[64:]), mode="r:gz") as archive:
+        entry = archive.next()
+        if not entry or entry.name != "ThinOS-linux/VERSION" or not entry.isfile() or entry.size > 65:
+            raise ValueError("缺少官方版本")
+        version = archive.extractfile(entry).read().decode("ascii").strip()
+        if not re.fullmatch("[0-9a-f]{40}", version):
+            raise ValueError("无效的官方版本")
+        return version
+
 
 
 def save_new(path, data):
@@ -140,6 +156,74 @@ def install(root, state, public, restart):
         os.replace(handle.name, state / "upgrade.result")
 
 
+def managed(seat, request):
+    """Called by the authenticated settings service in a separate systemd unit."""
+    import pwd
+    import fcntl
+
+    if os.getuid() != 0 or ROOT != Path("/opt/ThinOS-linux"):
+        raise PermissionError
+    kiosk_mode = seat == "thinos-seat"
+    home = Path(pwd.getpwnam(seat).pw_dir)
+    lock = os.open("/run/thinos-install.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if subprocess.check_output(["findmnt", "-no", "FSTYPE", "-T", str(ROOT)]).strip() == b"overlay":
+        raise RuntimeError("请先进入维护模式")
+
+    def restart():
+        units = ["getty@tty1.service"]
+        if kiosk_mode:
+            units.insert(0, "thinos.service")
+        subprocess.run(["systemctl", "restart", *units], check=True, timeout=45)
+
+    switch_official(home, request, restart, Path("/var/lib/thinos-local-update/result"), seat)
+
+
+def switch_official(home, request, restart, result, seat=None):
+    import hashlib
+    previous = ROOT.parent / ("." + ROOT.name + "-rollback")
+    result.parent.mkdir(mode=0o755, exist_ok=True)
+    result.write_text("正在验证更新")
+    try:
+        if request == "rollback":
+            if previous.is_symlink() or previous.stat().st_uid != os.getuid():
+                raise PermissionError
+            version = (previous / "VERSION").read_text().strip()
+            ok = activate(ROOT, previous, restart, lambda: wait_ready(version))
+        else:
+            if not re.fullmatch("[0-9a-f]{64}", request):
+                raise ValueError
+            source = home / ".cache/thinos/official.thinos"
+            # Read user-controlled paths only with the desktop user's privileges.
+            command = ["head", "-c", str(LIMIT + 1), str(source)]
+            if seat:
+                command = ["runuser", "-u", seat, "--", *command]
+            blob = subprocess.check_output(command, timeout=20)
+            if hashlib.sha256(blob).hexdigest() != request:
+                raise ValueError
+            version = signed_version(blob)
+            with tempfile.TemporaryDirectory(dir=ROOT.parent) as tmp:
+                candidate = Path(tmp) / "candidate"
+                if extract(blob, OFFICIAL, candidate) != version:
+                    raise ValueError
+                # Keep both trees even if a second exchange fails during recovery.
+                saved = Path(tempfile.mkdtemp(dir=ROOT.parent, prefix=".thinos-saved-")) / "app"
+                candidate.rename(saved)
+                ok = activate(ROOT, saved, restart, lambda: wait_ready(version))
+                if ok:
+                    if previous.exists():
+                        exchange(previous, saved)
+                    else:
+                        saved.rename(previous)
+                if saved.exists():
+                    shutil.rmtree(saved)
+                saved.parent.rmdir()
+        result.write_text("已切换到 " + version if ok else "启动检查失败，已回退")
+    except Exception:
+        result.write_text("操作失败，请查看 thinos-local-update 服务日志")
+        raise
+
+
 def kiosk():
     if os.getuid() != 0 or ROOT != Path("/opt/ThinOS-linux"):
         raise SystemExit("仅支持专用终端安装目录")
@@ -161,7 +245,13 @@ def standalone(args):
             child.wait(15)
         child = subprocess.Popen([sys.executable, "-I", ROOT / "deploy/start", *args], cwd=ROOT)
     try:
-        install(ROOT, state, state / "release.pub", restart)
+        request = state / "official.request"
+        if request.is_file():
+            value = request.read_text("ascii")
+            request.unlink()
+            switch_official(Path.home(), value, restart, state / "official.result")
+        else:
+            install(ROOT, state, state / "release.pub", restart)
     except Exception:
         if child and child.poll() is None:
             child.terminate()
@@ -172,7 +262,9 @@ def standalone(args):
 
 if __name__ == "__main__":
     action, *args = sys.argv[1:]
-    if action == "keygen":
+    if action == "managed":
+        managed(*args)
+    elif action == "keygen":
         generate(Path(args[0]))
     elif action == "sign":
         sign(*map(Path, args))

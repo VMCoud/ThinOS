@@ -292,7 +292,8 @@ class Monitor(Controls):
         super().showEvent(event)
         self.previous = None
         self.history.samples.clear()
-        self.timer.start(1000)
+        from system_preferences import read as preferences
+        self.timer.start(3000 if preferences().get("economy") else 1000)
 
     def hideEvent(self, event):
         self.stop()

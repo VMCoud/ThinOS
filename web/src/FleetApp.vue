@@ -17,7 +17,7 @@ import Alerts from './Alerts.vue'
 import Schedules from './Schedules.vue'
 import Users from './Users.vue'
 import Backup from './Backup.vue'
-import { api, targets, dispatch, labels, roles, visible, saveBlob } from './fleet.js'
+import { api, targets, rollout, status, dispatch, labels, roles, visible, saveBlob } from './fleet.js'
 import './fleet.css'
 
 const { light, themeLabel } = useTheme()
@@ -31,6 +31,7 @@ const pages = {
 const page = ref('仪表盘')
 const data = shallowRef(null)
 const selected = ref([])
+const schedule = reactive({ batch: 500, interval: 0, onlineOnly: false })
 const busy = ref(false)
 const error = ref('')
 const message = ref('')
@@ -54,6 +55,7 @@ function logout() {
   token.value = ''
   data.value = null
   selected.value = []
+  Object.assign(schedule, { batch: 500, interval: 0, onlineOnly: false })
   busy.value = false
   go('仪表盘')
 }
@@ -96,11 +98,27 @@ async function send(body, path = 'fleet') {
   } catch (e) { if (current === sequence) fail(e) }
   finally { busy.value = false }
 }
-function queue(kind, options = {}, devices = picked.value) {
+function queue(kind, options = {}, explicit) {
+  let devices = explicit ?? picked.value
+  let timing = ''
+  if (!explicit && kind !== 'upgrade') {
+    try {
+      const { batch, interval, onlineOnly } = schedule
+      const plan = rollout(devices, data.value.now, batch, interval, onlineOnly && kind !== 'wake')
+      timing = ' 每批 ' + batch + ' 台，末批延后 ' + plan.delay + ' 秒，跳过 ' +
+        (devices.length - plan.devices.length) + ' 台。'
+      devices = plan.devices
+      options = { ...options, batch, interval }
+    } catch (e) {
+      error.value = e.message
+      return
+    }
+  }
   if (!devices.length || busy.value) return
-  const names = devices.slice(0, 6).map(d => d.name).join('、')
+  const offline = devices.filter(d => status(d, data.value.now) === '离线').length
+  const names = devices.slice(0, 6).map(d => d.name).join('、') + (devices.length > 6 ? '等' : '')
   const warning = kind === 'config' ? '将覆盖桌面、启动设置和权限。' : ''
-  if (confirm('确认向 ' + names + '（共 ' + devices.length + ' 台）下发「' + labels[kind] + '」？' + warning)) {
+  if (confirm('确认向 ' + names + '（共 ' + devices.length + ' 台）下发「' + labels[kind] + '」？' + warning + timing + ' 含离线 ' + offline + ' 台。')) {
     return send(dispatch(devices, kind, options))
   }
 }
@@ -117,7 +135,7 @@ async function download(path, name) {
   finally { busy.value = false }
 }
 const trends = id => api(token.value, 'fleet/metrics?id=' + encodeURIComponent(id))
-provide('fleet', reactive({ download, trends, role, write, manage, data, selected, picked, go, send, queue, busy, logout }))
+provide('fleet', reactive({ schedule, download, trends, role, write, manage, data, selected, picked, go, send, queue, busy, logout }))
 onUnmounted(logout)
 </script>
 

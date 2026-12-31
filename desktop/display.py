@@ -1,7 +1,8 @@
 """X11 placement and software dimming using the mode preview timer."""
 import re
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QCheckBox, QComboBox, QSlider
 
 from settings import Controls, DisplayRow
@@ -46,6 +47,15 @@ class Layout(Controls):
         self.actions(label("软件亮度"), self.brightness, self.level)
         self.actions(button("读取布局", self.refresh), button("试用布局", self.preview))
         self.screen.currentTextChanged.connect(self.select)
+        self.hotplug = QTimer(self)
+        self.hotplug.setSingleShot(True)
+        self.hotplug.timeout.connect(self.refresh)
+        for event in (QGuiApplication.instance().screenAdded, QGuiApplication.instance().screenRemoved):
+            event.connect(self.screens_changed)
+
+    def screens_changed(self, screen):
+        if self.isVisible():
+            self.hotplug.start(750)
 
     def refresh(self):
         if not self.row.previous:

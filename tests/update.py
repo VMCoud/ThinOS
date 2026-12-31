@@ -35,6 +35,20 @@ class UpdateTests(unittest.TestCase):
         update.sign(self.root / "release.key", archive, target)
         return target.read_bytes()
 
+    def test_official_release(self):
+        version = "a" * 40
+        archive = self.root / "release.tar.gz"
+        with tarfile.open(archive, "w:gz") as target:
+            entry = tarfile.TarInfo("ThinOS-linux/VERSION")
+            entry.size = len(version)
+            target.addfile(entry, io.BytesIO(version.encode()))
+        signed = self.root / "signed"
+        update.sign(self.root / "release.key", archive, signed)
+        with self.assertRaises(InvalidSignature):
+            update.signed_version(signed.read_bytes())
+        with patch.object(update, "OFFICIAL", self.public):
+            self.assertEqual(update.signed_version(signed.read_bytes()), version)
+
     def test_signature(self):
         data = self.archive()
         self.assertEqual(update.extract(data, self.public, self.root / "new"), "v2")

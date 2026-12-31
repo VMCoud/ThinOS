@@ -16,6 +16,7 @@ CHOICES = {
     "delay": (500, 250, 300, 650, 750, 1000), "rate": (30, 15, 45),
     "numlock": ("on", "off"), "clock": (True, False), "seconds": (False, True),
     "twelve": (False, True), "contrast": (False, True), "motion": (False, True),
+    "adaptive": (True, False), "economy": (False, True), "dynamicSky": (False, True),
     "awake": (False, True),
 }
 

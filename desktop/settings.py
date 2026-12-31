@@ -26,6 +26,11 @@ class PerformanceDialog(Sheet):
             self.mode.addItem(title, key)
         self.hint = label("", "muted")
         self.dynamic = QCheckBox("动态分辨率")
+        self.multimon = QCheckBox("所有显示器全屏")
+        self.multimon.toggled.connect(self.dynamic.setDisabled)
+        self.scale = QComboBox()
+        for scale in (100, 125, 150, 175, 200):
+            self.scale.addItem(f"{scale}%", scale)
         self.fonts = QCheckBox("字体平滑")
         self.animations = QCheckBox("菜单动画和拖动时显示窗口内容")
         self.wallpaper = QComboBox()
@@ -45,7 +50,9 @@ class PerformanceDialog(Sheet):
         form.addRow("性能模式", self.mode)
         form.addRow("", self.hint)
         form.addRow("桌面壁纸", self.wallpaper)
-        form.addRow("显示选项", self.dynamic)
+        form.addRow("远程缩放", self.scale)
+        form.addRow("显示选项", self.multimon)
+        form.addRow("", self.dynamic)
         form.addRow("", self.fonts)
         form.addRow("", self.animations)
         form.addRow("断线重连", self.retries)
@@ -84,11 +91,14 @@ class PerformanceDialog(Sheet):
         self.mode.setCurrentIndex(self.mode.findData(value.mode))
         self.effects(value)
         self.dynamic.setChecked(value.dynamic)
+        self.multimon.setChecked(value.multimon)
+        self.scale.setCurrentIndex(self.scale.findData(value.scale))
         self.retries.setCurrentIndex(self.retries.findData(value.retries))
         self.error.hide()
 
     def commit(self):
         value = Performance(mode=self.mode.currentData(), dynamic=self.dynamic.isChecked(),
+                            multimon=self.multimon.isChecked(), scale=self.scale.currentData(),
                             fonts=self.fonts.isChecked(), wallpaper=self.wallpaper.currentData(),
                             animations=self.animations.isChecked(), retries=self.retries.currentData())
         try:

@@ -35,6 +35,13 @@ class ImageTests(unittest.TestCase):
             self.assertNotIn("partman", image.PRESEED)
             self.assertNotIn("passwd/", image.PRESEED)
 
+    def test_graphical_offline(self):
+        for menu in (image.BIOS, image.UEFI):
+            self.assertIn("locale=zh_CN.UTF-8", menu)
+            self.assertIn("/gtk/initrd.gz", menu)
+        self.assertIn("use_mirror boolean false", image.OFFLINE)
+        self.assertNotIn("partman", image.OFFLINE)
+
     def test_separate_identities(self):
         self.assertNotEqual(kiosk.SERVER, kiosk.PANEL)
         self.assertIn("StateDirectoryMode=0700", kiosk.SERVICE)

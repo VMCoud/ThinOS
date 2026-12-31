@@ -9,10 +9,11 @@ import sys
 from datetime import datetime
 from time import monotonic
 
-from PySide6.QtCore import QTimer, QUrl, Signal
+from PySide6.QtCore import QProcess, QTimer, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 from PySide6.QtWidgets import QCheckBox, QMessageBox, QPlainTextEdit, QProgressBar
 
+import software
 import protection
 import system_preferences as prefs
 from settings import Controls
@@ -214,6 +215,9 @@ class Maintenance(Controls):
         self.form.addRow("本机桌面偏好", self.backup_status)
         self.actions(button("立即备份", self.backup), button("恢复备份", self.restore),
                      button("恢复默认", self.reset, "danger"))
+        self.keep = QCheckBox("恢复默认时保留网络自动恢复与远程唤醒设置")
+        self.keep.setChecked(True)
+        self.form.addRow(self.keep)
         detail = label("备份包括外观、时钟、锁定时间、显示、键鼠、默认音频设备与节能偏好。", "muted")
         detail.setWordWrap(True)
         self.form.addRow(detail)
@@ -246,13 +250,17 @@ class Maintenance(Controls):
         self.replace("恢复上次备份", True)
 
     def reset(self):
-        self.replace("恢复默认桌面偏好", False)
+        self.replace("将当前有效设置写入手动备份（覆盖旧备份），恢复默认桌面偏好", False)
 
     def replace(self, title, backup):
         if not confirm(self, title, f"{title}并覆盖当前本机桌面偏好？硬件设置在下次桌面启动时生效。"):
             return
         try:
-            prefs.write(prefs.read("backup.json") if backup else {})
+            if backup:
+                prefs.write(prefs.read("backup.json"))
+            else:
+                protection.reset_preferences(self.keep.isChecked())
+                self.refresh()
             if self.launcher:
                 self.launcher.apply_preferences()
             self.note.setText("桌面偏好已更新。硬件设置在下次桌面启动时生效。")
@@ -267,6 +275,140 @@ class Maintenance(Controls):
 
     def show_report(self, ok, output):
         self.report.setPlainText(output.strip() if ok else "无法完成诊断，请检查系统服务。")
+
+
+class Software(Controls):
+    def __init__(self, launcher):
+        super().__init__("软件更新")
+        self.launcher = launcher
+        self.current = text(ROOT / "VERSION")
+        self.form.addRow("当前版本", label(self.current[:16]))
+        self.latest = label("等待检查")
+        self.form.addRow("最新版本", self.latest)
+        self.notes = QPlainTextEdit()
+        self.notes.setReadOnly(True)
+        self.notes.setMaximumHeight(120)
+        self.form.addRow(self.notes)
+        self.progress = QProgressBar()
+        self.form.addRow(self.progress)
+        self.actions(button("检查更新", self.check), button("下载或续传", lambda: self.fetch("online")),
+                     button("离线包…", self.offline))
+        self.install = button("安装并重启桌面", lambda: self.activate(self.digest), "primary")
+        self.install.setEnabled(False)
+        self.actions(self.install, button("回退上一版", lambda: self.activate("rollback")))
+        self.network = QNetworkAccessManager(self)
+        self.reply = None
+        self.digest = None
+        self.checked = False
+        self.last = label("", "muted")
+        self.last.setWordWrap(True)
+        self.form.addRow(self.last)
+
+    def refresh(self):
+        result = Path("/var/lib/thinos-local-update/result")
+        if not Path("/run/thinos-settings.sock").exists():
+            result = Path.home() / ".local/share/thinos/official.result"
+        self.last.setText(text(result) if result.is_file() else "仅接受 ThinOS 官方签名包。")
+        if not self.checked:
+            self.check()
+
+    def check(self):
+        if self.reply or self.process:
+            return
+        self.checked = True
+        self.latest.setText("正在检查…")
+        request = QNetworkRequest(QUrl(software.API + "latest"))
+        request.setRawHeader(b"User-Agent", b"ThinOS")
+        request.setTransferTimeout(15000)
+        self.reply = self.network.get(request)
+        self.reply.finished.connect(self.received)
+
+    def received(self):
+        reply, self.reply = self.reply, None
+        reply.deleteLater()
+        try:
+            item = software.release(json.loads(bytes(reply.readAll())))
+            state = "已是最新版" if item["version"] == self.current else item["version"][:12]
+            self.latest.setText(f"{state} · {item['size']/2**20:.1f} MiB")
+            self.notes.setPlainText(item["notes"])
+        except (KeyError, TypeError, ValueError):
+            self.latest.setText("无法获取签名版本，可重试或选择离线包。")
+
+    def offline(self):
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(self, "选择官方升级包", "", "ThinOS (*.thinos)")
+        if path:
+            self.fetch(path)
+
+    def fetch(self, source):
+        if self.process:
+            return
+        self.install.setEnabled(False)
+        self.progress.setValue(0)
+        self.note.setText("正在读取并验证升级包…")
+        proc = self.process = QProcess(self)
+        proc.setStandardErrorFile(QProcess.nullDevice())
+        proc.readyReadStandardOutput.connect(self.progress_changed)
+        proc.finished.connect(self.finished)
+        proc.errorOccurred.connect(self.failed)
+        proc.start(sys.executable, ["-I", "-B", str(ROOT / "desktop/software.py"), source])
+
+    def progress_changed(self):
+        proc = self.sender()
+        if self.process is not proc:
+            return
+        while proc.canReadLine():
+            line = bytes(proc.readLine()).strip()
+            if line.isdigit():
+                self.progress.setValue(int(line))
+            else:
+                proc.setProperty("package", line.decode())
+
+    def failed(self, error):
+        if error == QProcess.FailedToStart:
+            self.finished(-1)
+
+    def finished(self, code, status=None):
+        proc = self.sender()
+        if self.process is not proc:
+            return
+        self.process = None
+        proc.deleteLater()
+        if code or status != QProcess.NormalExit or not proc.property("package"):
+            self.note.setText("下载或验签失败。检查网络、存储空间和包来源后重试。")
+            return
+        data = json.loads(proc.property("package"))
+        self.digest = data["digest"]
+        self.progress.setValue(100)
+        self.note.setText("签名验证通过 · " + data["version"][:12])
+        self.install.setEnabled(data["version"] != self.current)
+
+    def activate(self, value):
+        if not value or self.process:
+            return
+        if not confirm(self, "切换版本", "确认切换应用版本并重启桌面？当前会话将断开。"):
+            return
+        token = getattr(self.launcher, "admin", None)
+        if not token:
+            self.note.setText("请重新解锁管理员。")
+            return
+        if not Path("/run/thinos-settings.sock").exists():
+            try:
+                software.request_local(value)
+                self.note.setText("已提交给独立启动器。")
+            except (ValueError, OSError):
+                self.note.setText("请检查安装目录写权限、备份及独立启动器。")
+            return
+        self.run(sys.executable, ["-I", "-B", str(ROOT / "deploy/kiosk.py"), "settings-client"],
+                 self.submitted, timeout=14000, data=json.dumps([token, "software", value]).encode())
+
+    def submitted(self, ok, output):
+        self.note.setText("已提交，请等待桌面重启或查看操作结果。" if ok else "请检查管理员授权和系统服务。")
+
+    def stop(self):
+        if self.reply:
+            self.reply.abort()
+        super().stop()
 
 
 class About(Controls):

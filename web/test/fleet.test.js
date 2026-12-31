@@ -16,3 +16,14 @@ test('心跳边界及桌面状态', () => {
   assert.equal(status(device,30), '在线')
   assert.equal(status(device,31), '离线')
 })
+
+import { rollout, taskSummary } from '../src/fleet.js'
+test('批次时间、离线筛选和数量限制', () => {
+  const devices = [1,2,3,4,5].map(id => ({id, seen:id===1 ? 0 : 99, state:'active',info:{会话:'空闲'}}))
+  const plan = rollout(devices, 100, 2, 30, true)
+  assert.deepEqual(plan.devices.map(d=>d.id), [2,3,4,5])
+  assert.equal(plan.delay,30)
+  assert.throws(()=>rollout(devices,100,0,30,false))
+  assert.throws(()=>rollout(Array(501).fill(devices[0]),100,1,10,false))
+  assert.equal(taskSummary([{state:'done'},{state:'unknown'},{state:'running'}]).attention,1)
+})

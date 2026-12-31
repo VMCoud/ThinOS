@@ -120,10 +120,26 @@ def disk_status():
     return free, free < min(total // 10, 1024 ** 3)
 
 
+def reset_preferences(keep_network):
+    current = prefs.validated("system.json") if (prefs.folder() / "system.json").exists() else {}
+    if current:
+        prefs.write(current, "backup.json")
+    retained = {k: current[k] for k in ("wake", "recovery") if keep_network and k in current}
+    prefs.write(retained)
+    record("已还原本机桌面偏好")
+
+
+def boot_id():
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
+
+
 def failures():
     try:
         state = prefs.load_json("startup.json")
-        if (isinstance(state, dict) and type(state.get("count")) is int
+        if (isinstance(state, dict) and state.get("boot") == boot_id() and type(state.get("count")) is int
                 and 0 <= state["count"] <= 6 and type(state.get("time")) is int
                 and 0 <= time.monotonic() - state["time"] < 900):
             return state["count"]
@@ -136,7 +152,7 @@ def failure(reason):
     count = min(failures() + 1, 6)
     delay = (2, 5, 15, 30, 60, 300)[count - 1]
     try:
-        prefs.atomic_json("startup.json", {"count": count, "time": int(time.monotonic())})
+        prefs.atomic_json("startup.json", {"boot": boot_id(), "count": count, "time": int(time.monotonic())})
     except OSError:
         delay = 60
     record(f"{reason} · 连续 {count} 次 · {delay} 秒后重试")

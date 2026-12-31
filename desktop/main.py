@@ -119,7 +119,7 @@ class Launcher(QWidget):
         self.apply_preferences()
         self.schedule = QTimer(self)
         self.schedule.timeout.connect(self.scheduled_theme)
-        self.schedule.start(15000)
+        self.schedule.start(self.schedule_interval)
         self.poll()
 
     def bind_session(self, handler):
@@ -252,7 +252,13 @@ class Launcher(QWidget):
         app.setProperty("accent", values.get("accent", "blue"))
         app.setProperty("contrast", values.get("contrast", False))
         app.setProperty("textSize", values.get("font", 15))
-        app.setProperty("wallpaper", values.get("wallpaper", "waves"))
+        self.dynamic_sky = values.get("dynamicSky", False)
+        app.setProperty("wallpaper", self.sky() if self.dynamic_sky else values.get("wallpaper", "waves"))
+        economy = values.get("economy", False)
+        self.home.device_button.timer.setInterval(30000 if economy else 8000)
+        self.schedule_interval = 60000 if economy else 15000
+        if hasattr(self, "schedule"):
+            self.schedule.setInterval(self.schedule_interval)
         app.setProperty("motion", values.get("motion", False))
         self.backdrop_key = None
         self.show_theme(self.daylight() if self.theme == "auto" else self.theme == "light")
@@ -261,7 +267,19 @@ class Launcher(QWidget):
     def daylight():
         return 7 <= QTime.currentTime().hour() < 19
 
+    @staticmethod
+    def sky():
+        hour = QTime.currentTime().hour()
+        if 6 <= hour < 10:
+            return "ocean"
+        return "waves" if 10 <= hour < 18 else "dusk"
+
     def scheduled_theme(self):
+        app = QApplication.instance()
+        if self.dynamic_sky and app.property("wallpaper") != self.sky():
+            app.setProperty("wallpaper", self.sky())
+            self.backdrop_key = None
+            self.update()
         if self.theme == "auto" and self.property("light") != self.daylight():
             self.show_theme(self.daylight())
 

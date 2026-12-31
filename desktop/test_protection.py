@@ -105,3 +105,19 @@ class ProtectionTests(unittest.TestCase):
         for _ in range(40):
             guard.record("测试")
         self.assertLessEqual(len(guard.history()), 30)
+
+    def test_reset_keeps_network_and_backup(self):
+        import protection
+        values = {"theme": "dark", "wake": {}, "recovery": None}
+        prefs.write(values)
+        protection.reset_preferences(True)
+        self.assertEqual(prefs.read(), {"wake": {}, "recovery": None})
+        self.assertEqual(prefs.read("backup.json"), values)
+
+    def test_failure_count_does_not_cross_boot(self):
+        import protection
+        with patch("protection.boot_id", return_value="first"):
+            protection.failure("failure")
+            self.assertEqual(protection.failures(), 1)
+        with patch("protection.boot_id", return_value="next"):
+            self.assertEqual(protection.failures(), 0)

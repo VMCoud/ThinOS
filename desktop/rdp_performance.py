@@ -15,8 +15,12 @@ class Performance:
     wallpaper: str = "auto"
     animations: bool = False
     retries: int = 3
+    multimon: bool = False
+    scale: int = 100
 
     def __post_init__(self):
+        if type(self.multimon) is not bool or type(self.scale) is not int or self.scale not in (100, 125, 150, 175, 200):
+            raise ValueError("Invalid screen configuration")
         if self.mode not in ("balanced", "quality", "fast", "limited"):
             raise ValueError("Unknown performance mode")
         if self.wallpaper not in ("auto", "on", "off"):
@@ -44,7 +48,11 @@ class Performance:
                     codecs.append("AVC444")
             args.append("/gfx:" + ",".join(codecs))
 
-        args.append("+dynamic-resolution" if self.dynamic else "-dynamic-resolution")
+        if self.multimon:
+            args.append("/multimon")
+        if self.scale != 100:
+            args.extend([f"/scale-desktop:{self.scale}", "/scale-device:100"])
+        args.append("+dynamic-resolution" if self.dynamic and not self.multimon else "-dynamic-resolution")
         args.append("+fonts" if self.fonts else "-fonts")
         if self.wallpaper != "auto":
             args.append("+wallpaper" if self.wallpaper == "on" else "-wallpaper")

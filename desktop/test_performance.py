@@ -11,6 +11,22 @@ from rdp_performance import PRESETS, Performance, config_path, load_performance
 
 
 class PerformanceTests(unittest.TestCase):
+    def test_multimon_and_scale(self):
+        args = Performance(multimon=True, scale=150).arguments(True, True)
+        self.assertIn("/multimon", args)
+        self.assertIn("-dynamic-resolution", args)
+        self.assertIn("/scale-desktop:150", args)
+        with self.assertRaises(ValueError):
+            Performance(scale=123)
+
+    def test_stream_backoff(self):
+        from moonlight import retry_settings
+        original = {"bitrate": 40000, "fps": 120}
+        self.assertEqual(retry_settings(original, 0), original)
+        self.assertEqual(retry_settings(original, 2)["bitrate"], 10000)
+        self.assertEqual(retry_settings({"bitrate": 500}, 3)["bitrate"], 500)
+        self.assertEqual(original["bitrate"], 40000)
+
     def test_preview_config_location(self):
         state = Path("temp/thinos-preview.Abc12345")
         with patch.object(sys, "argv", ["main.py", "--viewer-file", str(state / "viewer.token"),

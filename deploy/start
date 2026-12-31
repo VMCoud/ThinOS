@@ -84,6 +84,80 @@ def main():
     return result
 
 
+def paint_boot_background():
+    # Draw the Plymouth final frame behind Openbox without opening a focusable window.
+    from ctypes import CDLL, c_char_p, c_double, c_int, c_ulong, c_void_p
+
+    x11 = CDLL("libX11.so.6")
+    cairo = CDLL("libcairo.so.2")
+    for func in (x11.XOpenDisplay, x11.XDefaultVisual, cairo.cairo_xlib_surface_create,
+                 cairo.cairo_image_surface_create_from_png, cairo.cairo_create):
+        func.restype = c_void_p
+    x11.XDefaultRootWindow.restype = x11.XCreatePixmap.restype = c_ulong
+    display = c_void_p(x11.XOpenDisplay(None))
+    if not display:
+        raise RuntimeError("X display unavailable")
+    screen = x11.XDefaultScreen(display)
+    root = c_ulong(x11.XDefaultRootWindow(display))
+    visual = c_void_p(x11.XDefaultVisual(display, screen))
+    depth = x11.XDefaultDepth(display, screen)
+    width = x11.XDisplayWidth(display, screen)
+    height = x11.XDisplayHeight(display, screen)
+    pixmap = c_ulong(x11.XCreatePixmap(display, root, width, height, depth))
+    target = c_void_p(cairo.cairo_xlib_surface_create(display, pixmap, visual, width, height))
+    logo = c_void_p(cairo.cairo_image_surface_create_from_png(
+        c_char_p(b"/usr/share/plymouth/themes/thinos/logo.png")))
+    if cairo.cairo_surface_status(logo) or cairo.cairo_surface_status(target):
+        raise RuntimeError("Boot image unavailable")
+
+    ctx = c_void_p(cairo.cairo_create(target))
+    cairo.cairo_paint(ctx)
+    scale = 2 if height >= 1600 else 0.75 if height < 720 else 1
+    cairo.cairo_translate(ctx, c_double(width // 2), c_double(height // 2))
+    cairo.cairo_scale(ctx, c_double(scale), c_double(scale))
+    cairo.cairo_save(ctx)
+    logo_width = cairo.cairo_image_surface_get_width(logo)
+    logo_height = cairo.cairo_image_surface_get_height(logo)
+    cairo.cairo_scale(ctx, c_double(144 / logo_width), c_double(132 / logo_height))
+    cairo.cairo_set_source_surface(ctx, logo, c_double(-logo_width / 2), c_double(-logo_height / 2))
+    cairo.cairo_paint(ctx)
+    cairo.cairo_restore(ctx)
+
+    radius = int(3 * scale) / scale
+    y = c_double(113 + radius)
+    cairo.cairo_set_source_rgb(ctx, c_double(1), c_double(1), c_double(1))
+    cairo.cairo_set_line_width(ctx, c_double(2 * radius))
+    cairo.cairo_set_line_cap(ctx, 1)  # CAIRO_LINE_CAP_ROUND
+    cairo.cairo_move_to(ctx, c_double(-104 + radius), y)
+    cairo.cairo_line_to(ctx, c_double(104 - radius), y)
+    cairo.cairo_stroke(ctx)
+    cairo.cairo_surface_flush(target)
+    if cairo.cairo_status(ctx) or cairo.cairo_surface_status(target):
+        raise RuntimeError("Boot background drawing failed")
+    x11.XSetWindowBackgroundPixmap(display, root, pixmap)
+    x11.XClearWindow(display, root)
+    x11.XSync(display, 0)
+    x11.XCloseDisplay(display)
+
+
+def show_boot_background():
+    # Isolate the one-shot X client. Its root background survives client exit.
+    pid = os.fork()
+    if pid == 0:
+        signal.alarm(2)
+        try:
+            paint_boot_background()
+        except Exception as exc:
+            print(f"Boot background: {exc}", file=sys.stderr, flush=True)
+            os._exit(1)
+        os._exit(0)
+    _, status = os.waitpid(pid, 0)
+    if status:
+        print("Boot background skipped", file=sys.stderr, flush=True)
+    else:
+        print("ThinOS boot background ready", flush=True)
+
+
 def run(args, parser, first_attempt=True):
     os.chdir(ROOT)
     if STATE.resolve().is_relative_to((ROOT / "web/dist").resolve()):
@@ -91,6 +165,9 @@ def run(args, parser, first_attempt=True):
     with socket.socket() as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(ADDR)
+    if (first_attempt and args.openbox and not args.server_only and not args.windowed
+            and Path("/usr/share/plymouth/themes/thinos/logo.png").is_file()):
+        show_boot_background()
     children = []
     pending = None
 
@@ -134,6 +211,7 @@ def run(args, parser, first_attempt=True):
         if args.openbox:
             spawn("openbox", "--sm-disable")
         os.environ["QT_QPA_PLATFORM"] = "xcb"
+        os.environ["THINOS_STANDALONE"] = "1"
         service = protection.ServiceWatch()
         with protection.Watchdog() as watch:
             qt = spawn(sys.executable, "-I", "-B", "desktop/main.py", "--viewer-file",
@@ -142,7 +220,7 @@ def run(args, parser, first_attempt=True):
             watch.writer.close()
             while qt.poll() is None:
                 checkpoint()
-                if (STATE / "upgrade.ready").is_file():
+                if (STATE / "upgrade.ready").is_file() or (STATE / "official.request").is_file():
                     return "upgrade"
                 if server.poll() is not None:
                     raise RuntimeError("配置服务已退出")

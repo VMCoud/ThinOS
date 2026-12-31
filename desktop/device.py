@@ -24,7 +24,7 @@ from display import Layout
 from input_devices import Keyboard, Mouse
 from network import IPSettings, RecoverySettings, WakeSettings, Wired, Wireless
 from power import ACTIONS, Power
-from maintenance import About, Disk, Maintenance, Protection, RecoveryLog
+from maintenance import About, Disk, Maintenance, Protection, RecoveryLog, Software
 from system_settings import Accessibility, Appearance, DateTime, General, Hostname, Startup
 
 from visual import Sheet, WindowDot, button, device_icon, label
@@ -161,7 +161,7 @@ class DevicePanel(Sheet):
         if not hasattr(launcher, "apply_preferences"):
             launcher = None
         if self.admin:
-            self.page("通用", Hostname(launcher), General(launcher))
+            self.page("通用", Hostname(launcher), General(launcher), Software(launcher))
             self.page("外观", Appearance(launcher))
             self.page("桌面与启动", Startup(launcher, parent, draft))
             self.page("日期与时间", DateTime(launcher))

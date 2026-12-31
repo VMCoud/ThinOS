@@ -80,3 +80,10 @@
   .fleet section.panel { padding: 16px }
   .fleet .feedback { white-space: normal; overflow-wrap: anywhere }
 }
+
+.fleet .rollout { margin: 16px 0; padding: 16px; border: 1px solid var(--rule); border-radius: 16px; min-width: 0; background: var(--field) }
+.fleet .rollout legend { padding: 0 6px; font-weight: 600 }
+.fleet .rollout input[type=number] { margin-left: 8px; width: 100px }
+.fleet .rollout details { margin-top: 10px; max-height: 185px; overflow: auto; overflow-wrap: anywhere; line-height: 1.8 }
+.fleet .rollout summary { cursor: pointer; color: var(--accent) }
+.fleet .rollout small { margin-top: 12px }

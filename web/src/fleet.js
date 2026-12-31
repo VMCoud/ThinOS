@@ -71,3 +71,19 @@ export function restoreCommand(items, devices) {
   }
   return { action: 'import', ids, configs, revisions }
 }
+
+export function rollout(devices, now, batch, interval, onlineOnly) {
+  const eligible = devices.filter(d => d.state === 'active' && (!onlineOnly || status(d, now) === '在线'))
+  if (!eligible.length || eligible.length > 500) throw Error('请选择 1–500 台符合条件的终端')
+  if (!Number.isInteger(batch) || batch < 1 || batch > 500 ||
+      !Number.isInteger(interval) || interval < 0 || interval > 86400) {
+    throw Error('每批 1–500 台，间隔 0–86400 秒，请输入整数')
+  }
+  return { devices: eligible, delay: Math.floor((eligible.length - 1) / batch) * interval }
+}
+
+export function taskSummary(jobs) {
+  const count = (...values) => jobs.filter(j => values.includes(j.state)).length
+  return { done: count('done'), pending: count('queued', 'running'),
+    attention: count('failed', 'conflict', 'unknown', 'expired') }
+}

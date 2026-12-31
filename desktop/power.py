@@ -82,6 +82,9 @@ class Power(Controls):
             self.awake = QCheckBox("远程连接期间保持唤醒")
             self.awake.setChecked(prefs.get("awake", False))
             self.form.addRow(self.awake)
+            self.economy = QCheckBox("低功耗 · 降低状态栏、主题与性能采样频率")
+            self.economy.setChecked(prefs.get("economy", False))
+            self.form.addRow(self.economy)
             self.form.addRow(button("应用节能设置", self.idle))
         for key, (title, _) in ACTIONS.items():
             if permissions[key]:
@@ -89,10 +92,16 @@ class Power(Controls):
                                         "danger" if key == "shutdown" else ""))
 
     def idle(self):
-        values = dict(idle=self.minutes.currentData(), awake=self.awake.isChecked())
+        values = dict(economy=self.economy.isChecked(), idle=self.minutes.currentData(), awake=self.awake.isChecked())
         if self.permissions["suspend"]:
             values["suspend"] = self.sleep.currentData()
-        self.run("xset", dpms(values["idle"]), lambda ok, _: ok and remember(self, **values))
+        def saved(ok, _):
+            if ok and remember(self, **values):
+                for window in QApplication.topLevelWidgets():
+                    if hasattr(window, "apply_preferences"):
+                        window.apply_preferences()
+
+        self.run("xset", dpms(values["idle"]), saved)
 
     def ask(self, key):
         if self.confirm or not self.permissions[key]:

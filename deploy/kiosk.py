@@ -244,7 +244,12 @@ def apply_settings(raw, seat):
     token, action, value = request
     if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,4096}", token):
         return "denied"
-    command = settings_command(action, value)
+    if action == "software" and isinstance(value, str) and re.fullmatch(r"rollback|[0-9a-f]{64}", value):
+        command = ["/usr/bin/systemd-run", "--collect", "--unit=thinos-local-update",
+                   "/usr/bin/python3", "-I", "-B", str(ROOT / "deploy/update.py"),
+                   "managed", seat, value]
+    else:
+        command = settings_command(action, value)
     if not settings_admin(token, seat):
         return "denied"
     subprocess.run(command, timeout=6, check=True, stdin=subprocess.DEVNULL,

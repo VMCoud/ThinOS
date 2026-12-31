@@ -8,6 +8,11 @@ from moonlight_settings import ERRORS, arguments, client, environment
 from session_toolbar import make_toolbar
 
 
+def retry_settings(settings, attempts):
+    bitrate = settings["bitrate"]
+    return settings | {"bitrate": min(bitrate, max(500, bitrate // (2 ** attempts)))}
+
+
 class MoonlightSession(QObject):
     status = Signal(str)
     streaming = Signal(str)
@@ -35,7 +40,9 @@ class MoonlightSession(QObject):
         if self.profile is None or self.stopped:
             return
         host = self.profile["host"]
-        settings = self.profile["moonlight"]
+        from system_preferences import read
+        attempts = self.retries if read().get("adaptive", True) else 0
+        settings = self.negotiated = retry_settings(self.profile["moonlight"], attempts)
         try:
             if not valid_host(host):
                 raise ValueError("串流主机地址无效")
@@ -66,7 +73,7 @@ class MoonlightSession(QObject):
     def connected(self):
         if self.toolbar or self.stopped:
             return
-        s = self.profile["moonlight"]
+        s = self.negotiated
         info = (f"{self.profile['host']}  ·  {s['app']}\n"
                 f"请求  {s['width']}×{s['height']}  {s['fps']} FPS  {s['bitrate']/1000:g} Mbps\n"
                 f"编码  {s['codec']}    解码  {s['decoder']}    性能统计  Ctrl+Alt+Shift+S")

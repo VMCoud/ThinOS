@@ -1,6 +1,6 @@
 <script setup>
 import { inject, computed, ref } from 'vue'
-import { operations, status, when } from './fleet.js'
+import { operations, rollout, status, when } from './fleet.js'
 import DeviceDetail from './DeviceDetail.vue'
 const f = inject('fleet')
 const search = ref('')
@@ -15,6 +15,14 @@ const devices = computed(() => f.data.devices.filter(d =>
   (team.value === null || team.value === d.team) && (!filter.value || status(d,f.data.now) === filter.value) &&
   [d.name,d.id,d.team,...Object.values(d.info || {})].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
 const active = computed(() => devices.value.filter(d => d.state === 'active').map(d => d.id))
+const preview = computed(() => {
+  try {
+    const { batch, interval, onlineOnly } = f.schedule
+    const plan = rollout(f.picked, f.data.now, batch, interval, onlineOnly && kind.value !== 'wake')
+    return plan.devices.length + ' 台 · ' + Math.ceil(plan.devices.length / batch) +
+      ' 批 · 末批延后 ' + plan.delay + ' 秒'
+  } catch (e) { return e.message }
+})
 const detail = computed(() => f.data.devices.find(d => d.id === focus.value))
 async function invite() {
   const result = await f.send({ action: 'invite' })
@@ -52,6 +60,19 @@ function remove(d) {
       <button class="primary" :disabled="!f.picked.length || f.busy" @click="f.queue(kind,{value})">执行 · {{ f.picked.length }} 台</button>
       </template>
     </div>
+    <fieldset v-if="f.write && f.picked.length" class="rollout">
+      <legend>分批执行</legend>
+      <div class="fleet-row">
+        <label>每批台数<input type="number" min="1" max="500" v-model.number="f.schedule.batch"></label>
+        <label>间隔（秒）<input type="number" min="0" max="86400" v-model.number="f.schedule.interval"></label>
+        <label><input type="checkbox" v-model="f.schedule.onlineOnly">仅在线设备</label>
+        <b>{{ preview }}</b>
+      </div>
+      <small>本次登录期间适用于远程操作、诊断、模板和策略。唤醒包含离线设备，升级另设批次。</small>
+      <details><summary>核对已选终端 · {{ f.picked.length }} 台</summary>
+        <div v-for="d in f.picked" :key="d.id">{{ d.name }} · {{ d.team || '未分组' }} · {{ status(d,f.data.now) }}</div>
+      </details>
+    </fieldset>
     <div class="scroll">
       <table><thead><tr><th>终端名称</th><th>分组</th><th>IP 地址</th><th>状态</th><th>会话</th><th>版本</th><th>最后心跳</th><th>操作</th></tr></thead>
         <tbody><tr v-for="d in devices" :key="d.id">

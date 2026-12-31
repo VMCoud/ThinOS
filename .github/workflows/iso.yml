@@ -23,7 +23,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            ca-certificates curl git golang-go python3 python3-cryptography xorriso \
+            ca-certificates curl git golang-go python3 python3-cryptography xorriso dpkg-dev \
             meson ninja-build patch libsdl3-dev libusb-1.0-0-dev libdrm-dev libavformat-dev libswresample-dev \
             build-essential cmake pkg-config libsdl2-dev libva-dev libavcodec-dev \
             libavutil-dev libswscale-dev libopus-dev libssl-dev libcurl4-openssl-dev libtinyxml2-dev
@@ -80,6 +80,13 @@ jobs:
           cd release
           sha256sum -c ThinOS-13.8-amd64-netinst.iso.sha256
 
+      - name: Build graphical offline installer and verify local packages
+        run: |
+          python3 -I -B deploy/image.py debian-13.8.0-amd64-netinst.iso release --offline
+          cd release
+          sha256sum -c ThinOS-13.8-amd64-offline.iso.sha256
+          test "$(stat -c %s ThinOS-13.8-amd64-offline.iso)" -lt 2147483648
+
       - name: Upload installer and checksum
         uses: actions/upload-artifact@v4
         with:
@@ -89,6 +96,8 @@ jobs:
             release/SHA256SUMS
             release/ThinOS-13.8-amd64-netinst.iso
             release/ThinOS-13.8-amd64-netinst.iso.sha256
+            release/ThinOS-13.8-amd64-offline.iso
+            release/ThinOS-13.8-amd64-offline.iso.sha256
           compression-level: 0
           if-no-files-found: error
 
@@ -111,6 +120,23 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS
           sha256sum -c ThinOS-13.8-amd64-netinst.iso.sha256
+          sha256sum -c ThinOS-13.8-amd64-offline.iso.sha256
+      - name: Sign and verify the application
+        env:
+          SIGNING_KEY: ${{ secrets.THINOS_RELEASE_KEY }}
+        run: |
+          /usr/bin/python3 - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+          private = Ed25519PrivateKey.from_private_bytes(base64.b64decode(os.environ["SIGNING_KEY"], validate=True))
+          public = Ed25519PublicKey.from_public_bytes(bytes.fromhex("a8b124defa6157095d5c62b01db9f848227725e6f502c239c2a0f73de46220dd"))
+          data = Path("ThinOS-linux-amd64.tar.gz").read_bytes()
+          signature = private.sign(data)
+          public.verify(signature, data)
+          Path("ThinOS-linux.thinos").write_bytes(signature + data)
+          PY
       - name: Publish ISO, application and SHA-256 files
         env:
           GH_TOKEN: ${{ github.token }}
@@ -132,10 +158,11 @@ jobs:
           else
             gh release create "$tag" --draft --target "$GITHUB_SHA" \
               --title "ThinOS Linux · ${GITHUB_SHA:0:12}" \
-              --notes "Debian 13 · amd64。专用终端下载 .iso 和 .iso.sha256，独立应用下载 .tar.gz 和 SHA256SUMS。网络安装需要可用的 Debian 软件源。
+              --notes "Debian 13 · amd64。专用终端下载 .iso 和 .iso.sha256，独立应用下载 .tar.gz 和 SHA256SUMS。netinst 需要 Debian 软件源，offline 含本地软件包。终端更新请选择 ThinOS-linux.thinos。
 
           [安装与使用教程]($GITHUB_SERVER_URL/$GH_REPO/blob/$GITHUB_SHA/README.md) · [构建记录]($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID)"
           fi
           gh release upload "$tag" --clobber ThinOS-13.8-amd64-netinst.iso \
-            ThinOS-13.8-amd64-netinst.iso.sha256 ThinOS-linux-amd64.tar.gz SHA256SUMS
+            ThinOS-13.8-amd64-netinst.iso.sha256 ThinOS-linux-amd64.tar.gz SHA256SUMS \
+            ThinOS-linux.thinos ThinOS-13.8-amd64-offline.iso ThinOS-13.8-amd64-offline.iso.sha256
           gh release edit "$tag" --draft=false --latest

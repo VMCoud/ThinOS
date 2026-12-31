@@ -64,6 +64,7 @@ class Appearance(Preferences):
         self.choice("theme", "显示模式", ["浅色", "深色", "自动（07:00–19:00 浅色）"])
         self.choice("accent", "强调色", ["蓝色", "紫色", "绿色", "橙色"])
         self.choice("wallpaper", "桌面背景", ["层峦", "海湾", "暮色", "纯色"])
+        self.switch("dynamicSky", "随时间切换背景 · 清晨海湾、白天层峦、夜间暮色")
         self.finish()
 
 
@@ -83,6 +84,7 @@ class General(Preferences):
         self.form.addRow("系统架构", label(platform.machine() or "—"))
         self.uptime = label()
         self.form.addRow("已运行", self.uptime)
+        self.switch("adaptive", "Moonlight 断线重试时逐级降低码率")
         self.choice("lock", "管理员闲置锁定", [f"{s // 60} 分钟" for s in CHOICES["lock"]])
         self.finish()
 

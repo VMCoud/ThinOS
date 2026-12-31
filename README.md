@@ -29,12 +29,23 @@ ThinOS 把一台 x86-64 电脑变成远程桌面终端。开机后在同一个�
 
 | 使用场景 | 从同一个 Release 下载 | 下一步 |
 | --- | --- | --- |
+| 现场没有网络 | [离线安装 ISO](https://github.com/VMCoud/ThinOS/releases/latest/download/ThinOS-13.8-amd64-offline.iso) · [校验文件](https://github.com/VMCoud/ThinOS/releases/latest/download/ThinOS-13.8-amd64-offline.iso.sha256) | [离线安装](#专用终端离线安装) |
 | 从空机安装，开机直接进入 ThinOS | [网络安装 ISO](https://github.com/VMCoud/ThinOS/releases/latest/download/ThinOS-13.8-amd64-netinst.iso) · [ISO 校验文件](https://github.com/VMCoud/ThinOS/releases/latest/download/ThinOS-13.8-amd64-netinst.iso.sha256) | [安装专用终端](#专用终端网络安装) |
 | 已有 Debian 13 amd64，想在窗口中试用或独立运行 | [应用包](https://github.com/VMCoud/ThinOS/releases/latest/download/ThinOS-linux-amd64.tar.gz) · [应用包校验文件](https://github.com/VMCoud/ThinOS/releases/latest/download/SHA256SUMS) | [启动独立应用](#从发布包启动) |
 
-**首次使用**建议先在已有 Debian 桌面上运行窗口版。专用终端安装会涉及磁盘分区，需要联网访问 Debian 软件源。图形界面使用 X11，建议至少 1280 × 720。硬件解码需要显卡及驱动支持。GitHub 自动生成的 Source code 压缩包仅含源码，预编译文件在发布页的 Assets 中。
+**首次使用**建议先在已有 Debian 桌面上运行窗口版。专用终端安装会涉及磁盘分区，网络版需要访问 Debian 软件源。图形界面使用 X11，建议至少 1280 × 720。硬件解码需要显卡及驱动支持。GitHub 自动生成的 Source code 压缩包仅含源码，预编译文件在发布页的 Assets 中。
 
 每次 `main` 新提交通过构建和校验后，工作流会为当前分支最新提交发布 `build-<提交短哈希>`。在发布说明中可查看对应提交的安装文档和构建记录。当前为试用版，批量部署前可先选一台终端验证硬件与外设。
+
+### 专用终端离线安装
+
+下载 offline 镜像和同名校验文件，执行 `sha256sum -c ThinOS-13.8-amd64-offline.iso.sha256`。校验通过后，按下面的写盘步骤制作 U 盘，选择 **ThinOS kiosk install (offline)**。中文图形安装器从介质安装依赖，跳过网络镜像配置。设置维护账户、选择磁盘并确认分区后等待安装结束。重启后按网络版第 5 步初始化管理员，在设备设置中连接网络。
+
+### 软件更新和回退
+
+1. 解锁管理员，进入「设备设置 → 通用 → 软件更新」，点击「检查更新」，查看当前版本和最新发布说明。
+2. 选择「下载或续传」，或将 [官方签名包](https://github.com/VMCoud/ThinOS/releases/latest/download/ThinOS-linux.thinos) 拷贝到终端，用「离线包」打开。在线下载校验 SHA-256，两种来源都验证 Ed25519 签名和包内版本。
+3. 保存远程工作后选择「安装并重启桌面」。启动检查失败时自动尝试恢复原版本。手动切换可用「回退上一版」。独立应用需通过 deploy/start 运行且对上级目录有写权限，系统安装通过管理员设置服务执行。集中管理自签包使用独立的发布公钥和下发流程。
 
 ### 专用终端网络安装
 
@@ -136,6 +147,9 @@ sudo apt-get install --no-install-recommends \
 
 ## FreeRDP 远程桌面性能
 
+在「远程桌面性能」选择 100%–200% 远程缩放。勾选「所有显示器全屏」时暂停动态分辨率，保存后在下次连接生效。显示器插拔后，打开的布局页会重新读取可用屏幕，试用布局期间优先保留回退操作。
+
+
 在终端上解锁管理员，进入「设备设置 → 远程桌面性能」。保存后，本机当前账户的所有 RDP 桌面从下次连接开始使用新设置。连接后将鼠标移至顶部中央，点击「连接信息」可查看所选模式、动态分辨率和重连上限。
 
 | 模式 | 适用场景 | 主要设置 |
@@ -162,6 +176,9 @@ sudo apt-get install --no-install-recommends \
 5. Web 后台可配置协议、主机地址、应用名称、画质和启动选项。配对身份保存在终端账户的 $XDG_CONFIG_HOME/thinos/stream（默认 ~/.config/thinos/stream）。旧 Moonlight Qt 用户需要重新配对。配对绑定录入的地址，切换 IP 或主机名后请重新配对。请在实际使用的终端会话中完成配对。删除卡片后，如需撤销授权，到 Sunshine 删除对应客户端。临时预览使用独立配置目录。
 
 ### 画面和输入
+
+「设备设置 → 通用」默认开启 Moonlight 重试降码率。第 1 次断线重试请求原码率的一半，之后逐级减半，最低 500 kbps。重新发起会话时使用保存的码率。
+
 
 | 模式 | 分辨率 | FPS | 码率 | 编码 |
 | --- | --- | ---: | ---: | --- |
@@ -223,7 +240,13 @@ sudo apt-get install --no-install-recommends \
 - 「外观」可选择浅色、深色或自动模式（本地时间 07:00 至 19:00 使用浅色）、强调色和背景。「辅助功能」可调整文字和指针大小、增强对比度、减少悬浮栏动画。指针大小在下次桌面启动时生效。「桌面与启动」可调整主页时钟。修改默认桌面、自动连接和倒计时后，请返回管理员页面保存配置。
 - 蓝牙使用 BlueZ，支持扫描、无需输入 PIN 的配对、连接、断开和移除。为已配对的设备开启「自动连接此设备」后，桌面会在蓝牙权限允许时轮询并尝试连接。手动断开会暂停重试，主动连接或重启桌面后恢复。移除设备会清除该设备的偏好。蓝牙音频还需系统音频服务支持。电源操作需确认，挂起和休眠取决于硬件、系统配置与 logind 授权。
 
+在「外观」开启随时间切换背景，清晨、白天、夜间分别显示海湾、层峦、暮色。低功耗模式延长状态栏和主题刷新间隔，将性能采样间隔调整为 3 秒。
+
 ### 系统保护与自愈
+
+- 「恢复默认」会把有效的当前偏好写入手动备份，可勾选保留网络自动恢复和远程唤醒设置。
+- 可选根分区写保护适用于已安装 overlayroot 的专用终端。先备份配置，以 root 运行 `/opt/ThinOS-linux/deploy/protect.sh status` 查看挂载情况。使用 `enable` 后重启，根分区临时修改随重启丢弃，独立挂载的分区按原策略写入。要持久更新先运行 `/opt/ThinOS-linux/deploy/protect.sh maintenance` 并重启，确认根分区恢复可写。
+
 
 ![深色模式下的系统保护，包含心跳、配置状态、自动备份和恢复记录](docs/screenshots/protection.png)
 
@@ -251,7 +274,7 @@ sudo apt-get install --no-install-recommends \
 ### 会话占用与硬件监控
 
 - 同一 USB 外设、摄像头或麦克风由一个 RDP 会话占用。自动选择会保留该类设备，USB 存储按全部可映射卷统一占用。切回主页仍保留占用，断开会话后释放。悬浮栏「连接信息」显示本次申请的设备和映射卷数，展开期间每两秒检查 USB 设备和挂载变化。插拔后断开并重新连接以更新映射。
-- 「硬件信息」显示系统可读取的设备和 VA-API 解码能力。「性能监控」每秒采集本机 CPU、内存、磁盘、温度及非回环网卡合计流量。远程会话也可从悬浮栏进入。Moonlight 统计还显示呈现帧率、RTT、解码方式、平均解码耗时（回读单独在呈现阶段执行）、视频载荷码率及采样期内被新帧替换的未呈现帧数。缺失的传感器或权限受限的序列号会显示不可用。
+- 「硬件信息」显示系统可读取的设备和 VA-API 解码能力。「性能监控」默认每秒采集本机 CPU、内存、磁盘、温度及非回环网卡合计流量。远程会话也可从悬浮栏进入。Moonlight 统计还显示呈现帧率、RTT、解码方式、平均解码耗时（回读单独在呈现阶段执行）、视频载荷码率及采样期内被新帧替换的未呈现帧数。缺失的传感器或权限受限的序列号会显示不可用。
 
 ## 单机 Web 管理
 
@@ -305,6 +328,9 @@ python3 -I deploy/manager.py --state ../fleet-state --host fleet.example.com:844
 5. 检查任务回执。遇到「版本冲突」先刷新并核对本机修改。「结果未知」时先确认设备实际状态，尤其是重启和关机任务。
 
 ### 批量管理
+
+在终端列表选择设备，设置每批台数（1–500）和间隔（0–86400 秒）。例如选择 30 台，每批 10 台、间隔 60 秒，三批分别在提交后 0、60 和 120 秒进入可执行时间。提交前核对跳过数量和离线数量。唤醒任务保留离线目标。任务页支持按名称、任务 ID、操作和状态筛选，管理员可批量取消筛选结果中仍在排队的任务。
+
 
 - 终端批准后同步桌面配置、设备权限、硬件、IP、MAC 和当前会话状态。中心可分组、筛选并选中设备，一次最多操作 500 台。选择会跨页面保留，确认时核对目标数量。
 - 「配置模板」下发完整配置，会覆盖桌面、启动设置和权限。「安全策略」仅合并权限。终端详情可恢复历史配置。遇到版本冲突，先刷新核对本机变更再下发。
@@ -388,7 +414,7 @@ python3 -I deploy/update.py sign ../signing/release.key ../release/ThinOS-linux-
 set -euo pipefail
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
-  ca-certificates curl git golang-go python3 python3-cryptography xorriso \
+  ca-certificates curl git golang-go python3 python3-cryptography xorriso dpkg-dev \
   meson ninja-build patch libsdl3-dev libusb-1.0-0-dev libdrm-dev \
   libavformat-dev libswresample-dev build-essential cmake pkg-config \
   libsdl2-dev libva-dev libavcodec-dev libavutil-dev libswscale-dev \
@@ -428,6 +454,13 @@ curl -fL --retry 3 -o "$base" "$mirror/debian-cd/current/amd64/iso-cd/$base" ||
   curl -fL --retry 3 -o "$base" "$mirror/cdimage/archive/13.8.0/amd64/iso-cd/$base"
 python3 -I -B deploy/image.py "$base" release
 (cd release && sha256sum -c ThinOS-13.8-amd64-netinst.iso.sha256)
+```
+
+制作离线版请在可访问 Debian 13 软件源的 amd64 构建环境执行以下命令。
+
+```sh
+python3 -I -B deploy/image.py "$base" release --offline
+(cd release && sha256sum -c ThinOS-13.8-amd64-offline.iso.sha256)
 ```
 
 ### 在 Windows 验证桌面和管理端
