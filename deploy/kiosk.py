@@ -65,7 +65,14 @@ SETTINGS_PATH = "/run/thinos-settings.sock"
 POLICY_RULE = Path("/etc/polkit-1/rules.d/10-thinos-storage.rules")
 UPDATE_PATH = Path("/etc/systemd/system/thinos-update.path")
 UPDATE_UNIT = UPDATE_PATH.with_suffix(".service")
+SERIAL_RULE = Path("/etc/udev/rules.d/70-thinos-serial.rules")
 FILES = {
+    SERIAL_RULE: (
+        'ACTION!="remove", SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", '
+        'ENV{ID_USB_DRIVER}=="ch341|cp210x|ftdi_sio|pl2303", '
+        'ENV{ID_PATH_TAG}=="?*", ENV{.ID_PORT}=="?*", TAG+="uaccess", '
+        'SYMLINK+="serial/thinos/$env{ID_VENDOR_ID}-$env{ID_MODEL_ID}-$env{ID_PATH_TAG}-$env{.ID_PORT}"\n'
+    ),
     SETTINGS_SOCKET: f"""[Socket]
 ListenStream={SETTINGS_PATH}
 SocketUser={PANEL}

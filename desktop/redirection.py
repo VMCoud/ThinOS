@@ -4,12 +4,13 @@ import os
 import re
 import subprocess
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QVBoxLayout
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot, QTimer
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
+                               QLineEdit, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from audio import audio_choices
 from device_policy import security
-from peripherals import connected
+from peripherals import SERIAL_ID, SERIAL_ROOT, connected, serial_ports
 from printer import printer_choices
 from usb import mapped_drives
 from visual import Sheet, button, label
@@ -31,24 +32,49 @@ def valid_target(key, name):
             and not (key == "source" and name.endswith(".monitor")))
 
 
+def validate_serial(mappings, usb):
+    if not isinstance(mappings, list):
+        raise ValueError("串口设置无效。")
+    ports, devices = set(), set()
+    for mapping in mappings:
+        if not isinstance(mapping, str) or not re.fullmatch(r"COM[1-9][0-9]?=" + SERIAL_ID, mapping):
+            raise ValueError("请使用 COM1 至 COM99 和有效的 USB 串口标识。")
+        port, device = mapping.split("=")
+        if port in ports or device in devices:
+            raise ValueError("每个串口和 COM 号只能映射一次。")
+        if usb.lower() == device[:9].replace("-", ":"):
+            raise ValueError("同型号设备不能同时使用 USB 透传和串口映射。")
+        ports.add(port)
+        devices.add(device)
+
+
 def validate_redirect(value):
-    if (not isinstance(value, dict) or not EMPTY.keys() <= value.keys() <= EMPTY.keys() | TARGETS.keys()
+    if (not isinstance(value, dict) or not EMPTY.keys() <= value.keys() <= EMPTY.keys() | TARGETS.keys() | {"serial"}
             or any(not valid_target(k, value[k]) for k in TARGETS.keys() & value.keys())
             or any(type(value[k]) is not bool for k in SWITCHES)
             or not isinstance(value["usb"], str)
             or not re.fullmatch(r"(?:[a-fA-F0-9]{4}:[a-fA-F0-9]{4})?", value["usb"])):
         raise ValueError("外设设置无效，USB 标识应为四位厂商号和四位产品号。")
+    validate_serial(value.get("serial", []), value["usb"])
 
 
-def static_usb():
+def static_channel(channel, backends):
     # Debian 13 omits WITH_LIBUSB from /buildconfig for built-in channels.
     try:
         load = ctypes.CDLL("libfreerdp-client3.so.3").freerdp_channels_load_static_addin_entry
         load.argtypes = [ctypes.c_char_p] * 3 + [ctypes.c_uint]
         load.restype = ctypes.c_void_p
-        return all(load(b"urbdrc", backend, None, 0) for backend in (None, b"libusb"))
+        return all(load(channel, backend, None, 0) for backend in backends)
     except (AttributeError, OSError):
         return False
+
+
+def static_usb():
+    return static_channel(b"urbdrc", (None, b"libusb"))
+
+
+def static_serial():
+    return static_channel(b"serial", (None,))
 
 
 def capabilities(build):
@@ -61,6 +87,9 @@ def capabilities(build):
     if ("WITH_CLIENT_CHANNELS=ON" in flags and "CHANNEL_URBDRC=OFF" not in flags
             and not flags & {"WITH_LIBUSB=OFF", "WITH_LIBUSB_1_0=OFF"} and static_usb()):
         result.add("usb")
+    if ("CHANNEL_SERIAL=OFF" not in flags and ("CHANNEL_SERIAL=ON" in flags
+            or ("WITH_CLIENT_CHANNELS=ON" in flags and static_serial()))):
+        result.add("serial")
     for name, channel, backends in (
             ("microphone", "AUDIN", ("WITH_PULSE", "WITH_ALSA")),
             ("printer", "PRINTER", ("WITH_CUPS",)),
@@ -87,6 +116,8 @@ def grants(profile, policy):
         # A new selection also revokes an existing unrestricted channel.
         if channel in result or (channel == "audio" and profile.get("audio")):
             result[key] = request.get(key, "")
+    if policy["usb"] and request.get("serial"):
+        result["serial"] = tuple(sorted(request["serial"]))
     if profile["clipboard"] and policy["clipboard"]:
         result["clipboard"] = True
         if policy["files"]:
@@ -99,7 +130,7 @@ def redirect_args(profile, policy, channels):
     args = ["-clipboard"]
     if "clipboard" in request:
         args = ["+clipboard" if "files" in request else "/clipboard:files-to:off"]
-    active = request.keys() & EMPTY.keys()
+    active = request.keys() & (EMPTY.keys() | {"serial"})
     for key in active:
         if ("usb" if key == "camera" else key) not in channels:
             raise ValueError("FreeRDP 未确认支持所选外设，请检查客户端编译选项。")
@@ -111,6 +142,13 @@ def redirect_args(profile, policy, channels):
     if "printer" in active:
         queue = request.get("queue")
         args.append(f"/printer:{queue}" if queue else "/printer")
+    for mapping in request.get("serial", ()):
+        port, device = mapping.split("=")
+        path = SERIAL_ROOT / device
+        # WinPR opens the stable udev link each time the remote app opens COM.
+        if path.exists() and not os.access(path, os.R_OK | os.W_OK):
+            raise ValueError(f"{port} 缺少串口读写权限，请检查本机授权。")
+        args.append(f"/serial:{port},{path.as_posix()}")
     if "drive" in active:
         args.extend(mapped_drives())
     if active & {"camera", "usb"}:
@@ -205,6 +243,104 @@ class TargetCheck(QObject):
             box.go.setEnabled(True)
 
 
+class SerialDialog(Sheet):
+    def __init__(self, parent):
+        super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
+        self.setObjectName("serialDialog")
+        self.setWindowTitle("USB 串口")
+        self.setFixedSize(540, 466)
+        self.rows = {}
+        self.ports = None
+        self.selected = {}
+        for mapping in parent.serial:
+            port, device = mapping.split("=")
+            self.selected[device] = int(port[3:])
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
+        layout.addWidget(label("USB 串口", "title"))
+        layout.addWidget(label("勾选设备并指定远程 COM 口。重新插入时请使用原 USB 接口。", "muted"))
+        self.area = QScrollArea()
+        self.area.setWidgetResizable(True)
+        self.area.setFrameShape(QFrame.NoFrame)
+        layout.addWidget(self.area, 1)
+        self.note = label("", "muted")
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        actions = QHBoxLayout()
+        actions.addStretch()
+        actions.addWidget(button("取消", self.reject))
+        actions.addWidget(button("完成", self.commit, "primary"))
+        layout.addLayout(actions)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(1500)
+        self.refresh()
+
+    def refresh(self):
+        ports = serial_ports()
+        if ports == self.ports:
+            return
+        self.ports = ports.copy()
+        if self.rows:
+            self.selected = {key: number.value() for key, (box, number) in self.rows.items()
+                             if box.isChecked()}
+        self.rows.clear()
+        group = QWidget()
+        items = QVBoxLayout(group)
+        items.setContentsMargins(0, 0, 4, 0)
+        items.setSpacing(8)
+        used = set(self.selected.values())
+        for key in sorted(ports.keys() | self.selected.keys()):
+            row = QFrame()
+            row.setObjectName("deviceGroup")
+            grid = QGridLayout(row)
+            grid.setContentsMargins(14, 10, 14, 10)
+            box = QCheckBox(ports.get(key, "未连接 · 保留映射"))
+            box.setChecked(key in self.selected)
+            grid.addWidget(box, 0, 0)
+            number = QSpinBox()
+            number.setRange(1, 99)
+            number.setPrefix("COM")
+            number.setAccessibleName("远程串口 " + key)
+            free = next((n for n in range(1, 100) if n not in used), 1)
+            number.setValue(self.selected.get(key, free))
+            used.add(number.value())
+            number.setEnabled(box.isChecked())
+            box.toggled.connect(number.setEnabled)
+            grid.setColumnStretch(0, 1)
+            grid.addWidget(number, 0, 1)
+            identity = QLineEdit(key)
+            identity.setReadOnly(True)
+            identity.setAccessibleName("串口标识")
+            identity.setCursorPosition(0)
+            identity.setToolTip(key)
+            identity.setFixedWidth(412)
+            grid.addWidget(identity, 1, 0, 1, 2)
+            items.addWidget(row)
+            self.rows[key] = box, number
+        if not self.rows:
+            items.addStretch()
+            message = label("请插入 USB 转串口设备", "section")
+            message.setAlignment(Qt.AlignCenter)
+            items.addWidget(message)
+        items.addStretch()
+        self.area.setWidget(group)
+        self.note.setText(f"已连接 {len(ports)} 个串口。波特率等参数由远程应用设置。")
+
+    def commit(self):
+        mappings = [f"COM{number.value()}={key}" for key, (box, number) in self.rows.items()
+                    if box.isChecked()]
+        try:
+            validate_serial(mappings, self.parent().usb.text().strip())
+        except ValueError as error:
+            self.note.setText(str(error))
+            return
+        self.parent().serial = mappings
+        self.parent().update_serial()
+        self.accept()
+
+
 class RedirectDialog(Sheet):
     def __init__(self, parent, profile, draft):
         super().__init__(parent, Qt.Dialog | Qt.FramelessWindowHint)
@@ -273,6 +409,12 @@ class RedirectDialog(Sheet):
                             combo.setEnabled(enabled)
                 if not enabled:
                     grid.addWidget(label("播放已关闭" if key == "sink" else "策略已禁用", "muted"), row, 2)
+        self.serial = values.get("serial", [])
+        self.serial_panel = None
+        self.serial_allowed = policy["usb"]
+        self.serial_button = button("", self.open_serial)
+        self.update_serial()
+        layout.addWidget(self.serial_button)
         self.note = label("保存后重新连接生效。带音频接口的摄像头还需允许麦克风。", "muted")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
@@ -282,6 +424,27 @@ class RedirectDialog(Sheet):
         actions.addWidget(button("确定", self.commit, "primary"))
         layout.addLayout(actions)
         self.refresh()
+
+    def update_serial(self):
+        status = f"已配置 {len(self.serial)} 个" if self.serial else "设置 COM 口"
+        if not self.serial_allowed:
+            status = "需开启「重定向指定 USB 外设」"
+        self.serial_button.setText(f"USB 串口    ·    {status}    ›")
+
+    def open_serial(self):
+        if self.serial_panel is None:
+            panel = self.serial_panel = SerialDialog(self)
+            panel.finished.connect(self.serial_closed)
+            panel.finished.connect(panel.deleteLater)
+            panel.open()
+
+    def serial_closed(self):
+        self.serial_panel = None
+
+    def done(self, result):
+        if self.serial_panel:
+            self.serial_panel.reject()
+        super().done(result)
 
     def refresh(self):
         devices = list(connected())
@@ -322,6 +485,8 @@ class RedirectDialog(Sheet):
     def commit(self):
         values = {key: box.isChecked() for key, box in self.boxes.items()}
         values["usb"] = self.usb.text().strip().lower()
+        if self.serial:
+            values["serial"] = self.serial
         for key in TARGETS:
             selected = self.selectors[key].currentData()
             if selected:

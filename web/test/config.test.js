@@ -58,3 +58,12 @@ test('保留指定设备并拒绝无效输入', () => {
     assert.ok(parseProfile({ ...first, redirect: { ...redirect, source } }).errors.source)
   }
 })
+
+test('串口映射保留多设备，拒绝端口冲突、重复设备和路径', () => {
+  const serial = ['COM1=1a86-5523-usb_0-0', 'COM99=0403-6001-usb_1-0']
+  const redirect = { usb: '', serial }
+  assert.deepEqual(parseProfile({ ...first, redirect }).profile.redirect.serial, serial)
+  for (const value of ['COM1=0403-6001-usb_1-0', 'COM2=1a86-5523-usb_0-0', 'COM2=/dev/ttyS0']) {
+    assert.ok(parseProfile({ ...first, redirect: { usb: '', serial: [serial[0], value] } }).errors.serial)
+  }
+})

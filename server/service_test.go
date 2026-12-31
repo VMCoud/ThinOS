@@ -692,3 +692,16 @@ func TestMixedProfiles(t *testing.T) {
 		checkFailure(t, request(s, "PUT", "admin", strings.Replace(raw, pair[0], pair[1], 1), ""), 400)
 	}
 }
+
+func TestSerialPorts(t *testing.T) {
+	raw := `{"drive":false,"microphone":false,"camera":false,"printer":false,"usb":"","serial":["COM3=1a86-5523-pci_1-0","COM99=0403-6001-pci_2-0"]}`
+	var r Redirect
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"COM3=abcd-aaaa-pci_3-0", "COM4=1a86-5523-pci_1-0", "COM0=abcd-aaaa-x-0", "COM1=/dev/ttyS0"} {
+		if json.Unmarshal([]byte(strings.Replace(raw, "COM99=0403-6001-pci_2-0", bad, 1)), &r) == nil {
+			t.Fatal("accepted invalid serial port", bad)
+		}
+	}
+}

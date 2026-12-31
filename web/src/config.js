@@ -130,6 +130,23 @@ export function parseProfile(form) {
       }
       redirect[key] = name
     }
+    const serial = form.redirect.serial ?? []
+    const ports = new Set()
+    const devices = new Set()
+    for (const mapping of serial) {
+      const match = /^(COM[1-9][0-9]?)=([0-9a-f]{4}-[0-9a-f]{4}-[A-Za-z0-9_-]{1,180}-[0-9]{1,3})$/.exec(mapping)
+      if (!match || ports.has(match[1]) || devices.has(match[2])) {
+        errors.serial = '请检查串口标识和 COM1–COM99，每个设备和端口只能使用一次'
+        break
+      }
+      if (match[2].slice(0, 9).replace('-', ':') === redirect.usb) {
+        errors.serial = '同型号设备不能同时使用 USB 透传和串口映射'
+        break
+      }
+      ports.add(match[1])
+      devices.add(match[2])
+    }
+    if (serial.length) redirect.serial = serial
     if (Object.values(redirect).some(Boolean)) profile.redirect = redirect
   }
   if (!validText(profile.username, 128)) {

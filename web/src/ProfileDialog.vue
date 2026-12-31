@@ -18,6 +18,7 @@ const fields = [
 const dialog = ref(null)
 const form = reactive({ port: 3389, username: '', domain: '', audio: true, clipboard: false, ...profile })
 form.redirect = { usb: '', ...profile.redirect }
+const serial = ref((form.redirect.serial ?? []).join('\n'))
 const stream = reactive({ ...(profile.moonlight ?? newStream()) })
 const moon = ref(!!profile.moonlight)
 const preset = computed(() => Object.keys(presets).find(name =>
@@ -34,6 +35,7 @@ onMounted(() => dialog.value.showModal())
 function submit() {
   if (props.disabled) return
   if (deleting) return emit('submit', profile)
+  form.redirect.serial = serial.value.split('\n').map(line => line.trim()).filter(Boolean)
   const result = parseProfile({ ...form, moonlight: moon.value ? stream : undefined })
   errors.value = result.errors
   if (Object.keys(result.errors).length) {
@@ -145,6 +147,12 @@ function submit() {
                      :aria-invalid="!!errors.usb" @input="delete errors.usb">
               <span v-if="errors.usb" class="error">{{ errors.usb }}</span>
             </label>
+            <label class="stream-app">USB 串口
+              <textarea id="serial" v-model="serial" rows="3" :disabled="busy" spellcheck="false"
+                        placeholder="COM3=串口标识" :aria-invalid="!!errors.serial" @input="delete errors.serial"></textarea>
+              <span v-if="errors.serial" class="error">{{ errors.serial }}</span>
+            </label>
+            <p class="hint">从终端「USB 串口」复制设备标识，每行填写一个映射。需允许重定向指定 USB 外设。</p>
           </details>
         </template>
       </template>

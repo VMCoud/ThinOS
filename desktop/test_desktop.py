@@ -293,6 +293,37 @@ class LauncherTests(unittest.TestCase):
         w.cancel()
         self.assertFalse(w.sessions.entries)
 
+    def test_serial_hotplug(self):
+        from redirection import EMPTY, RedirectDialog, grants
+        from device_policy import SECURITY
+        w = self.show()
+        device = "1a86-5523-pci_1-0"
+        policy = SECURITY | {"usb": True}
+        profile = dict(w.data["profiles"][0])
+        ports = {device: "CH341 · ttyUSB0"}
+        with patch("redirection.serial_ports", return_value=ports):
+            dialog = RedirectDialog(w, profile, {"securityPolicy": policy})
+            dialog.show()
+            dialog.serial_button.click()
+            panel = dialog.serial_panel
+            enabled, port = panel.rows[device]
+            enabled.setChecked(True)
+            port.setValue(12)
+            ports.clear()
+            panel.refresh()
+            self.assertTrue(panel.rows[device][0].isChecked())
+            ports[device] = "CH341 · ttyUSB2"
+            panel.refresh()
+            self.assertEqual(panel.rows[device][1].value(), 12)
+            panel.commit()
+            dialog.commit()
+        self.assertEqual(profile["redirect"]["serial"], ["COM12=" + device])
+        w.sessions.add(w.session, profile, grants(profile, policy))
+        self.assertIn("占用", w.sessions.device_conflict({"serial": ("COM2=" + device,)}))
+        self.assertIn("占用", w.sessions.device_conflict({"usb": "1a86:5523"}))
+        self.assertFalse(w.sessions.device_conflict({"serial": ("COM12=0403-6001-usb_2-0",)}))
+        w.sessions.remove(w.session)
+
     def test_camera_conflict(self):
         from redirection import EMPTY
         from device_policy import SECURITY

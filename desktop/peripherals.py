@@ -1,5 +1,7 @@
 """Read the kernel USB topology, including each function of composite devices."""
 from pathlib import Path
+import os
+import re
 from dataclasses import dataclass
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QListWidget
@@ -45,6 +47,33 @@ def connected(root=Path("/sys/bus/usb/devices")):
                          classes, f"{bus:02x}:{number:02x}")
 
 
+SERIAL_ROOT = Path("/dev/serial/thinos")
+SERIAL_ID = r"[0-9a-f]{4}-[0-9a-f]{4}-[A-Za-z0-9_-]{1,180}-[0-9]{1,3}"
+
+
+def serial_ports():
+    ports = {}
+    for link in sorted(SERIAL_ROOT.glob("*")):
+        if not re.fullmatch(SERIAL_ID, link.name):
+            continue
+        try:
+            node = link.resolve(strict=True)
+            if not re.fullmatch(r"/dev/ttyUSB[0-9]+", str(node)) or not node.is_char_device():
+                continue
+            driver = (Path("/sys/class/tty") / node.name / "device/driver").resolve(strict=True).name
+        except OSError:
+            continue
+        title = {"ch341-uart": "CH340 / CH341", "cp210x": "CP210x", "ftdi_sio": "FTDI",
+                 "pl2303": "PL2303"}.get(driver, driver)
+        if link.name.startswith("1a86-5523-"):
+            title = "CH341"
+        elif link.name.startswith("1a86-7523-"):
+            title = "CH340"
+        access = "" if os.access(link, os.R_OK | os.W_OK) else " · 缺少权限"
+        ports[link.name] = f"{title} · {node.name}{access}"
+    return ports
+
+
 class Peripherals(Controls):
     def __init__(self):
         super().__init__("已连接的 USB 外设")
@@ -65,13 +94,16 @@ class Peripherals(Controls):
 
     def refresh(self):
         devices = list(connected())
-        if devices == self.last:
+        ports = serial_ports()
+        if (devices, ports) == self.last:
             return
-        self.last = devices
+        self.last = devices, ports
         self.listing.clear()
         for device in devices:
             self.listing.addItem(f"{device.name}   ·   {device.identifier}   ·   端口 {device.port}")
-        self.note.setText(f"已连接 {len(devices)} 台设备，每 2 秒刷新")
+        for name in ports.values():
+            self.listing.addItem("USB 串口   ·   " + name)
+        self.note.setText(f"已连接 {len(devices)} 台设备，含 {len(ports)} 个串口，每 2 秒刷新")
 
     def stop(self):
         self.timer.stop()

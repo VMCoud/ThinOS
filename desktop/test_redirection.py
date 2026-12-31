@@ -88,3 +88,43 @@ class RedirectionTests(unittest.TestCase):
                     {"sink": "abc,dev:x"}, {"cameraId": "abab:1234@*"}):
             with self.assertRaises(ValueError):
                 redirect_args(PROFILE | {"redirect": EMPTY | bad}, ALL, CHANNELS)
+
+    def test_serial_mapping(self):
+        from redirection import grants
+        device = "1a86-5523-pci_1-0"
+        other = "0403-6001-pci_2-0"
+        serial = ["COM3=" + device, "COM99=" + other]
+        profile = PROFILE | {"redirect": EMPTY | {"serial": serial}}
+        self.assertNotIn("serial", grants(profile, SECURITY))
+        self.assertEqual(redirect_args(profile, ALL, {"serial"})[-2:], [
+            "/serial:COM3,/dev/serial/thinos/" + device,
+            "/serial:COM99,/dev/serial/thinos/" + other])
+        with self.assertRaises(ValueError):
+            redirect_args(profile, ALL, set())
+        for bad in (None, 1, [serial[0], "COM5=" + device], [serial[0], "COM3=" + other],
+                    ["COM0=" + device], ["COM100=" + device], ["COM1=../../ttyS0"], [None]):
+            with self.assertRaises(ValueError):
+                grants(PROFILE | {"redirect": EMPTY | {"serial": bad}}, ALL)
+        with self.assertRaises(ValueError):
+            grants(profile | {"redirect": profile["redirect"] | {"usb": "1A86:5523"}}, ALL)
+
+    def test_serial_summary(self):
+        from session_toolbar import serial_summary
+        mappings = tuple(f"COM{i}=1a86-5523-usb_{i}-0" for i in range(1, 100))
+        ports = {"1a86-5523-usb_1-0": "CH341 · ttyUSB0"}
+        lines = serial_summary(mappings, ports)
+        self.assertLessEqual(len(lines), 5)
+        self.assertIn("CH341", lines[0])
+        self.assertIn("99", lines[-1])
+        self.assertIn("等待插入", serial_summary(mappings[:1], {})[0])
+
+    def test_serial_access(self):
+        profile = PROFILE | {"redirect": EMPTY | {"serial": ["COM3=1a86-5523-pci_1-0"]}}
+        with patch("pathlib.Path.exists", return_value=True), patch("os.access", return_value=False):
+            with self.assertRaisesRegex(ValueError, "权限"):
+                redirect_args(profile, ALL, {"serial"})
+
+    def test_serial_channel(self):
+        with patch("redirection.static_serial", return_value=True):
+            self.assertIn("serial", capabilities("WITH_CLIENT_CHANNELS=ON"))
+            self.assertNotIn("serial", capabilities("WITH_CLIENT_CHANNELS=ON CHANNEL_SERIAL=OFF"))

@@ -190,6 +190,10 @@ QListWidget#deviceNav::item {
 QListWidget#deviceNav::item:hover { background: $hover; }
 QListWidget#deviceNav::item:selected { background: $pressed; color: $ink; }
 QListWidget#deviceNav::item:selected:focus { background: $selected; color: white; }
+QDialog#serialDialog QScrollArea, QDialog#serialDialog QScrollArea > QWidget > QWidget { background: transparent; }
+QDialog#serialDialog QLineEdit { color: $muted; background: transparent; border: none; font-size: 13px; min-height: 20px; padding: 0; }
+QDialog#serialDialog QSpinBox { min-width: 78px; border-radius: 9px; font-weight: 600; }
+QDialog#serialDialog QCheckBox:checked { color: $accent; }
 QDialog#redirectDialog QComboBox { min-height: 30px; font-size: 14px; border-radius: 9px; }
 QDialog#redirectDialog QComboBox QLineEdit { border: none; padding: 0; background: transparent; }
 QDialog#redirectDialog QLabel#section { font-weight: 600; color: $muted; font-size: 14px; }

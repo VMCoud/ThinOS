@@ -70,8 +70,14 @@ def check_submissions(page, window, original):
     dialog.get_by_role("switch", name="重定向麦克风").check()
     dialog.locator("#usb").fill("1234:ABCD")
     dialog.locator("#source").fill("alsa_input.test")
+    serial = dialog.locator("#serial")
+    serial.fill("COM3=1a86-5523-pci_1-0")
+    serial.press("End")
+    serial.press("Enter")
+    serial.press_sequentially("COM99=0403-6001-pci_2-0")
     submit(5)
-    redirect = dict(microphone=True, printer=False, camera=False, drive=False, usb="1234:abcd", source="alsa_input.test")
+    redirect = dict(microphone=True, printer=False, camera=False, drive=False, usb="1234:abcd", source="alsa_input.test",
+                    serial=["COM3=1a86-5523-pci_1-0", "COM99=0403-6001-pci_2-0"])
     assert window.data["profiles"] == [original, dict(added, port=3391, clipboard=True, redirect=redirect)]
     tools.get_by_role("button", name="删除", exact=True).click()
     submit(6, "确认删除")
@@ -174,6 +180,9 @@ def run(state, port, browser, admin):
                 page.locator("dialog .redirect summary").click()
                 check_theme(page, "dialog", mode)
                 assert page.locator("dialog .targets input").count() == 4
+                serial = page.locator("dialog #serial")
+                serial.fill("COM3=1a86-5523-" + "a" * 120 + "-0")
+                assert serial.evaluate("el => el.scrollWidth <= el.clientWidth")
                 page.screenshot(path=str(out / f"edit-{mode}-mobile.png"))
             page.get_by_role("button", name="取消", exact=True).click()
         page.set_viewport_size(dict(width=1440, height=900))

@@ -53,19 +53,21 @@ func (p *SecurityPolicy) UnmarshalJSON(data []byte) error {
 }
 
 type Redirect struct {
-	Sink       string `json:"sink,omitempty"`
-	Source     string `json:"source,omitempty"`
-	Queue      string `json:"queue,omitempty"`
-	CameraID   string `json:"cameraId,omitempty"`
-	Drive      bool   `json:"drive"`
-	Microphone bool   `json:"microphone"`
-	Printer    bool   `json:"printer"`
-	Camera     bool   `json:"camera"`
-	USB        string `json:"usb"`
+	Serial     []string `json:"serial,omitempty"`
+	Sink       string   `json:"sink,omitempty"`
+	Source     string   `json:"source,omitempty"`
+	Queue      string   `json:"queue,omitempty"`
+	CameraID   string   `json:"cameraId,omitempty"`
+	Drive      bool     `json:"drive"`
+	Microphone bool     `json:"microphone"`
+	Printer    bool     `json:"printer"`
+	Camera     bool     `json:"camera"`
+	USB        string   `json:"usb"`
 }
 
 var deviceName = regexp.MustCompile("^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$")
 var cameraID = regexp.MustCompile("^[0-9a-f]{4}:[0-9a-f]{4}@[0-9]+-[0-9]+(\\.[0-9]+)*$")
+var serialMapping = regexp.MustCompile("^(COM[1-9][0-9]?)=([0-9a-f]{4}-[0-9a-f]{4}-[A-Za-z0-9_-]{1,180}-[0-9]{1,3})$")
 var usbID = regexp.MustCompile("^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$")
 
 func (r *Redirect) UnmarshalJSON(data []byte) error {
@@ -74,7 +76,8 @@ func (r *Redirect) UnmarshalJSON(data []byte) error {
 		"drive": &r.Drive, "microphone": &r.Microphone, "printer": &r.Printer,
 		"camera": &r.Camera, "usb": &r.USB,
 		"sink": &r.Sink, "source": &r.Source, "queue": &r.Queue, "cameraId": &r.CameraID,
-	}, "sink", "source", "queue", "cameraId"); err != nil {
+		"serial": &r.Serial,
+	}, "sink", "source", "queue", "cameraId", "serial"); err != nil {
 		return err
 	}
 	for _, name := range []string{r.Sink, r.Source, r.Queue} {
@@ -84,6 +87,17 @@ func (r *Redirect) UnmarshalJSON(data []byte) error {
 	}
 	if strings.HasSuffix(r.Source, ".monitor") || (r.CameraID != "" && (len(r.CameraID) > 255 || !cameraID.MatchString(r.CameraID))) {
 		return errors.New("输入设备无效")
+	}
+	ports, devices := map[string]bool{}, map[string]bool{}
+	for _, mapping := range r.Serial {
+		parts := serialMapping.FindStringSubmatch(mapping)
+		if parts == nil || ports[parts[1]] || devices[parts[2]] {
+			return errors.New("串口映射无效或重复")
+		}
+		if strings.EqualFold(r.USB, strings.Replace(parts[2][:9], "-", ":", 1)) {
+			return errors.New("USB 透传与串口映射冲突")
+		}
+		ports[parts[1]], devices[parts[2]] = true, true
 	}
 	if r.USB != "" && !usbID.MatchString(r.USB) {
 		return errors.New("USB 设备标识无效")

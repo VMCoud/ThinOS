@@ -376,10 +376,22 @@ class SessionManager(QObject):
     def find(self, profile_id):
         return next((h for h, e in self.entries.items() if e.profile["id"] == profile_id), None)
 
+    @staticmethod
+    def serial_conflict(first, second):
+        devices = {item.split("=")[1] for item in second.get("serial", ())}
+        usb = second.get("usb", "").lower().replace(":", "-")
+        for item in first.get("serial", ()):
+            device = item.split("=")[1]
+            if device in devices or device[:9] == usb:
+                return True
+        return False
+
     def device_conflict(self, request):
         # Keep reservations through backgrounding, reconnect and process shutdown.
         for entry in self.entries.values():
             used = entry.permissions
+            if self.serial_conflict(request, used) or self.serial_conflict(used, request):
+                return f"USB 串口已被「{entry.profile['name']}」占用，请先断开该桌面。"
             for channel, target, title in (("camera", "cameraId", "摄像头"),
                                            ("usb", "usb", "USB 外设"),
                                            ("microphone", "source", "麦克风"),

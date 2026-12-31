@@ -12,8 +12,19 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel,
 
 from device_policy import permissions, security
 from visual import colors, label, session_icon
+from peripherals import serial_ports
 from redirection import usb_argument
 from usb import mapped_drives
+
+
+def serial_summary(mappings, ports):
+    rows = [mapping.split("=") for mapping in mappings]
+    rows.sort(key=lambda row: (row[1] not in ports, int(row[0][3:])))
+    lines = [f"{port}  {ports.get(device, '未连接 · 等待插入')}" for port, device in rows[:4]]
+    if len(rows) > 4:
+        online = sum(device in ports for _, device in rows)
+        lines.append(f"共 {len(rows)} 个串口 · 已连接 {online} 个")
+    return lines
 
 
 def make_toolbar(owner, endpoint, mode):
@@ -260,6 +271,8 @@ class SessionToolbar(QFrame):
                 short = self.detail.fontMetrics().elidedText(name, Qt.ElideMiddle, self.detail.width() - 90)
                 lines.append(f"{title}  {short}")
         changed = False
+        if request.get("serial"):
+            lines.extend(serial_summary(request["serial"], serial_ports()))
         if request.get("drive"):
             drives = [a for a in self.device_args if a.startswith("/drive:")]
             lines.append(f"USB 存储  {len(drives)} 个卷")
@@ -453,7 +466,7 @@ class SessionToolbar(QFrame):
             self.showing_info = True
             if self.request:
                 self.device_info()
-                if self.request.keys() & {"drive", "camera", "usb"}:
+                if self.request.keys() & {"drive", "camera", "usb", "serial"}:
                     self.device_timer.start(2000)
 
     def _message(self, text):
