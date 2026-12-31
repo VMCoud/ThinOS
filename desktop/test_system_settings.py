@@ -135,6 +135,32 @@ class SystemTests(unittest.TestCase):
         reopened = Power(policy)
         self.assertEqual(reopened.minutes.currentData(), 10)
 
+    def test_repair_records_result(self):
+        from maintenance import Protection
+        import protection
+        prefs.write({"theme": "dark"})
+        protection.configure(heal=False)
+        (prefs.folder() / "system.json").write_bytes(b"{")
+        page = Protection(None)
+        with patch("maintenance.confirm", return_value=True), patch("maintenance.Disk.old_caches", return_value=[]):
+            page.repair()
+        self.assertEqual(prefs.validated("system.json"), {"theme": "dark"})
+        self.assertIn("完成", protection.history()[-1])
+
+    def test_protection_admin(self):
+        from maintenance import Protection
+        import protection
+        panel = DevicePanel(None, draft={})
+        self.addCleanup(panel.reject)
+        panel.search.setText("系统保护")
+        page = panel.findChild(Protection)
+        self.assertIsNotNone(page)
+        page.heal.click()
+        self.assertFalse(protection.options()["heal"])
+        viewer = DevicePanel(None, policy=DEFAULTS)
+        self.addCleanup(viewer.reject)
+        self.assertIsNone(viewer.findChild(Protection))
+
     def test_system_search(self):
         panel = DevicePanel(None, draft={})
         self.addCleanup(panel.reject)

@@ -10,6 +10,9 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "desktop"))
+import protection
+
 STATE = Path.home() / ".local/share/thinos"
 ADDR = ("127.0.0.1", 8765)
 
@@ -65,14 +68,23 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if ROOT.name.endswith(".disabled") or not os.path.samestat(os.fstat(lock.fileno()), os.stat(__file__)):
             parser.error("安装目录已停用或已更换")
-        result = run(args, parser)
+        first_attempt = True
+        while True:
+            try:
+                result = run(args, parser, first_attempt)
+                break
+            except RuntimeError as error:
+                if args.server_only or not protection.options()["heal"]:
+                    sys.exit(str(error))
+                first_attempt = False
+                time.sleep(protection.failure(str(error)))
     if result == "upgrade":
         os.chdir(ROOT.parent)
         os.execv(sys.executable, [sys.executable, "-I", ROOT / "deploy/update.py", "standalone", *sys.argv[1:]])
     return result
 
 
-def run(args, parser):
+def run(args, parser, first_attempt=True):
     os.chdir(ROOT)
     if STATE.resolve().is_relative_to((ROOT / "web/dist").resolve()):
         parser.error("配置不能保存在 Web 目录中")
@@ -86,9 +98,9 @@ def run(args, parser):
         if pending is not None:
             raise SystemExit(128 + pending)
 
-    def spawn(*cmd):
+    def spawn(*cmd, **kwargs):
         checkpoint()
-        proc = subprocess.Popen(cmd, start_new_session=True)
+        proc = subprocess.Popen(cmd, start_new_session=True, **kwargs)
         children.append(proc)
         checkpoint()
         return proc
@@ -105,36 +117,54 @@ def run(args, parser):
         for _ in range(100):
             checkpoint()
             if server.poll() is not None:
-                sys.exit("配置服务启动失败")
+                raise RuntimeError("配置服务启动失败")
             if listening(server.pid):
                 break
             time.sleep(.1)
         else:
-            sys.exit("未能确认本机配置服务，已停止")
+            raise RuntimeError("未能确认本机配置服务，已停止")
         if args.server_only:
             while server.poll() is None:
                 checkpoint()
                 time.sleep(.2)
             return server.returncode
-        import runpy
-        runpy.run_path(str(ROOT / "desktop/cursor_theme.py"))["configure"](args.openbox)
+        if first_attempt or not os.environ.get("XCURSOR_PATH"):
+            import runpy
+            runpy.run_path(str(ROOT / "desktop/cursor_theme.py"))["configure"](args.openbox)
         if args.openbox:
             spawn("openbox", "--sm-disable")
         os.environ["QT_QPA_PLATFORM"] = "xcb"
-        qt = spawn(sys.executable, "-I", "-B", "desktop/main.py", "--viewer-file",
-                   STATE / "viewer.token", *(["--windowed"] if args.windowed else []))
-        while qt.poll() is None:
+        service = protection.ServiceWatch()
+        with protection.Watchdog() as watch:
+            qt = spawn(sys.executable, "-I", "-B", "desktop/main.py", "--viewer-file",
+                       STATE / "viewer.token", *(["--windowed"] if args.windowed else []),
+                       **watch.launch())
+            watch.writer.close()
+            while qt.poll() is None:
+                checkpoint()
+                if (STATE / "upgrade.ready").is_file():
+                    return "upgrade"
+                if server.poll() is not None:
+                    raise RuntimeError("配置服务已退出")
+                if any(p.poll() is not None for p in children[1:-1]):
+                    raise RuntimeError("窗口管理器已退出")
+                now = time.monotonic()
+                reason = watch.check(now)
+                if reason:
+                    raise RuntimeError(reason)
+                if service.stalled(now) and protection.options()["heal"]:
+                    raise RuntimeError("配置服务无响应")
+                time.sleep(.5)
             checkpoint()
-            if (STATE / "upgrade.ready").is_file():
-                return "upgrade"
-            if any(p.poll() is not None for p in children[:-1]):
-                sys.exit("配置服务或窗口管理器已退出")
-            time.sleep(.5)
-        return qt.returncode
+            if qt.returncode not in (0, -signal.SIGTERM, -signal.SIGHUP):
+                raise RuntimeError("桌面异常退出")
+            return qt.returncode
     finally:
         for sig in signals:
             signal.signal(sig, signal.SIG_IGN)
         shutdown(children)
+        for sig in signals:
+            signal.signal(sig, signal.SIG_DFL)
 
 
 if __name__ == "__main__":

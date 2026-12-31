@@ -66,7 +66,14 @@ POLICY_RULE = Path("/etc/polkit-1/rules.d/10-thinos-storage.rules")
 UPDATE_PATH = Path("/etc/systemd/system/thinos-update.path")
 UPDATE_UNIT = UPDATE_PATH.with_suffix(".service")
 SERIAL_RULE = Path("/etc/udev/rules.d/70-thinos-serial.rules")
+WATCH_SERVICE = UNIT.with_name("thinos.service.d") / "50-watchdog.conf"
 FILES = {
+    WATCH_SERVICE: f"""[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 -I -B {SCRIPT} watch-server
+RestartSteps=5
+RestartMaxDelaySec=300
+""",
     SERIAL_RULE: (
         'ACTION!="remove", SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", '
         'ENV{ID_USB_DRIVER}=="ch341|cp210x|ftdi_sio|pl2303", '
@@ -351,24 +358,67 @@ def server_ready():
     return False
 
 
+def stop_child(child):
+    if child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(3)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+
+
+def watch_server():
+    # Run as the configuration account. systemd owns restart and rate limits.
+    sys.path.insert(0, str(ROOT / "desktop"))
+    from protection import ServiceWatch
+    watch = ServiceWatch()
+    with subprocess.Popen([ROOT / "thinosd", "-state", STATE, "-web", ROOT / "web/dist"]) as server:
+        try:
+            while server.poll() is None:
+                if watch.stalled(time.monotonic()):
+                    sys.exit("配置服务无响应")
+                time.sleep(1)
+        finally:
+            stop_child(server)
+
+
 def session():
     import runpy
+    sys.path.insert(0, str(ROOT / "desktop"))
+    import protection
     runpy.run_path(str(ROOT / "desktop/cursor_theme.py"))["configure"](True)
     os.environ["QT_QPA_PLATFORM"] = "xcb"
+    reason = ""
     with subprocess.Popen(["/usr/bin/openbox", "--sm-disable", "--config-file", WM]) as wm:
         try:
-            with subprocess.Popen([sys.executable, "-I", "-B", ROOT / "desktop/main.py",
-                                   "--viewer-file", VIEWER]) as qt:
+            with protection.Watchdog() as watch:
+                qt = subprocess.Popen([sys.executable, "-I", "-B", ROOT / "desktop/main.py",
+                                       "--viewer-file", VIEWER], **watch.launch())
+                watch.writer.close()
                 try:
                     while qt.poll() is None and wm.poll() is None and server_ready():
+                        reason = watch.check(time.monotonic())
+                        if reason:
+                            break
                         time.sleep(1)
+                    if not reason and qt.poll() != 0:
+                        reason = "桌面异常退出" if qt.poll() is not None else "窗口管理器或配置服务退出"
                 finally:
-                    qt.terminate()
+                    stop_child(qt)
         finally:
-            wm.terminate()
+            stop_child(wm)
+    if reason and protection.options()["heal"]:
+        time.sleep(protection.failure(reason))
 
 
 def main():
+    if sys.argv[1:] == ["watch-server"]:
+        user = account(SERVER)
+        if not user or os.getuid() != user.pw_uid:
+            sys.exit("Dedicated configuration account required.")
+        watch_server()
+        return
     if sys.argv[1:] == ["settings-client"]:
         settings_client()
         return

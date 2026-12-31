@@ -119,6 +119,8 @@ QLabel#libraryTitle { font-size: 22px; }
 QLabel#title { font-size: 22px; font-weight: 600; }
 QLabel#section { font-size: 17px; font-weight: 600; }
 QLabel#online { color: $success; font-size: 14px; }
+QLabel#health { color: $warning; background: $field; border-radius: 11px; padding: 12px 14px; font-size: 16px; font-weight: 600; }
+QLabel#health[healthy="true"] { color: $success; }
 QPushButton, QComboBox, QLineEdit, QSpinBox {
     background: $control; border: 1px solid $border; border-radius: 8px;
     padding: 0 11px; min-height: 32px; font-size: 14px;
@@ -392,7 +394,7 @@ def icon(kind, color="#3285dc"):
 
 DEVICE_TINTS = {
     "通用": "#717682", "外观": "#8758db", "日期与时间": "#2482d9", "桌面与启动": "#2a8ee8",
-    "辅助功能": "#137bf3", "存储空间": "#818795", "系统维护": "#da7825", "关于本机": "#5a6980",
+    "辅助功能": "#137bf3", "存储空间": "#818795", "系统维护": "#da7825", "系统保护": "#138960", "关于本机": "#5a6980",
     "本机概览": "#697787", "网络": "#087df2", "声音": "#ed4261", "显示": "#326bea",
     "蓝牙": "#1479f3", "鼠标和键盘": "#687484", "电源": "#20a958", "外部设备": "#8061da",
     "USB 管理": "#e78013", "打印机": "#647689", "摄像头": "#17a969", "硬件信息": "#667588",
@@ -495,7 +497,7 @@ def device_icon(title):
                 p.rotate(90)
         elif title == "性能监控":
             p.drawPolyline(poly([(3, 13), (7, 13), (10, 5), (14, 19), (17, 11), (21, 11)]))
-        elif title == "安全策略":
+        elif title in ("安全策略", "系统保护"):
             p.drawPolygon(poly([(12, 4), (19, 7), (18, 15), (12, 20), (6, 15), (5, 7)]))
             p.drawPolyline(poly([(9, 12), (11, 14), (15, 10)]))
         elif title == "用户权限":

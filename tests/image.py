@@ -74,6 +74,10 @@ class ImageTests(unittest.TestCase):
                 image.build(base, directory, "unused")
             self.assertFalse((directory / image.ISO).exists())
 
+    def test_kiosk_watchdog(self):
+        self.assertIn("watch-server", kiosk.FILES[kiosk.WATCH_SERVICE])
+        self.assertIn("Restart=always", kiosk.SERVICE)
+
     def test_enable_and_disable_in_fixture(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

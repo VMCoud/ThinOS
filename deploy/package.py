@@ -77,7 +77,7 @@ def package(root, out):
         raise ValueError("missing Vue entry or stylesheet")
     modules = ("remote_devices telemetry diagnostics remote_control peripherals usb printer camera hardware monitor security redirection "
                "quick_panel network audio display bluetooth input_devices power device_policy "
-               "system_settings system_preferences maintenance "
+               "system_settings system_preferences maintenance protection "
                "main config_api device settings editor home rdp_performance session session_toolbar session_manager "
                "visual cursor_theme scrcpy scrcpy_devices scrcpy_settings moonlight moonlight_pair moonlight_settings moonlight_host moonlight_discovery moonlight_library").split()
     names = ["deploy/manager.py", "deploy/update.py", "deploy/device-policy.py", "README.md", "deploy/start", "deploy/preview.sh", "deploy/smoke.py", "deploy/kiosk.py", "deploy/admin.py",

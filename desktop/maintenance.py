@@ -7,11 +7,13 @@ import re
 import shutil
 import sys
 from datetime import datetime
+from time import monotonic
 
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QTimer, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
-from PySide6.QtWidgets import QMessageBox, QPlainTextEdit, QProgressBar
+from PySide6.QtWidgets import QCheckBox, QMessageBox, QPlainTextEdit, QProgressBar
 
+import protection
 import system_preferences as prefs
 from settings import Controls
 from visual import button, label
@@ -42,7 +44,8 @@ class Disk(Controls):
         self.clean = button("清理旧版指针缓存", self.clear)
         self.form.addRow(self.clean)
 
-    def old_caches(self):
+    @staticmethod
+    def old_caches():
         root = Path.home() / ".cache/thinos/cursors"
         active = os.environ.get("XCURSOR_PATH", "").split(":")[0]
         if not active or root.is_symlink() or Path(active).parent != root:
@@ -70,6 +73,136 @@ class Disk(Controls):
                 self.refresh()
             except OSError:
                 self.note.setText("部分缓存清理失败，请检查目录权限。")
+
+
+class Protection(Controls):
+    updated = Signal()
+
+    def __init__(self, launcher):
+        super().__init__("健康状态")
+        self.launcher = launcher
+        self.status = label("", "health")
+        self.status.setWordWrap(True)
+        self.form.addRow(self.status)
+        self.rows = {}
+        for title in ("桌面心跳", "配置服务", "桌面偏好", "自动备份", "可用空间"):
+            value = self.rows[title] = label()
+            value.setWordWrap(True)
+            self.form.addRow(title, value)
+        self.actions(button("立即检查", self.check), button("一键修复", self.repair, "primary"))
+        self.heal = QCheckBox("自动自愈")
+        self.backup = QCheckBox("自动备份桌面偏好")
+        for key, control in (("heal", self.heal), ("backup", self.backup)):
+            control.setChecked(protection.options()[key])
+            control.clicked.connect(lambda enabled, key=key: self.change(key, enabled))
+            self.form.addRow(control)
+        self.note.setText("连续 45 秒无响应时重启桌面。自动恢复偏好需同时启用两个选项。")
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh()
+        self.timer.start(5000)
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        super().hideEvent(event)
+
+    def change(self, key, enabled):
+        try:
+            protection.configure(**{key: enabled})
+            protection.record(("自动自愈" if key == "heal" else "自动备份") + ("已启用" if enabled else "已关闭"))
+            self.note.setText("设置已保存。自动恢复偏好需同时启用两个选项。")
+        except (OSError, ValueError):
+            getattr(self, key).setChecked(protection.options()[key])
+            self.note.setText("无法保存，请检查剩余空间与目录权限。")
+        self.refresh()
+
+    def refresh(self):
+        pulse = getattr(self.launcher, "heartbeat_at", None)
+        elapsed = int(monotonic() - pulse) if pulse is not None else None
+        online = getattr(self.launcher, "online", False)
+        healthy = online and elapsed is not None and elapsed < protection.TIMEOUT
+        self.rows["桌面心跳"].setText(f"{elapsed} 秒前" if elapsed is not None else "未接入监测")
+        self.rows["配置服务"].setText("已同步" if online else "等待同步")
+        backed = protection.options()["backup"]
+        current = None
+        for title, name in (("桌面偏好", "system.json"), ("自动备份", "automatic.json")):
+            try:
+                data = prefs.validated(name)
+                if name == "system.json":
+                    current = data
+                    state = "校验通过"
+                else:
+                    state = "与当前偏好一致" if data == current else "可用于恢复"
+                    if backed and current is not None and data != current:
+                        healthy = False
+            except FileNotFoundError:
+                state = "使用默认值" if name == "system.json" else "暂无备份"
+                if name == "system.json" and (prefs.folder() / "automatic.json").exists():
+                    state = "偏好文件缺失"
+                    healthy = False
+                if name == "automatic.json" and backed and current is not None:
+                    healthy = False
+            except (ValueError, OSError):
+                healthy = False
+                state = "读取或校验失败"
+            self.rows[title].setText(state)
+        try:
+            free, low = protection.disk_status()
+            healthy = healthy and not low
+            space = f"{free / 2**30:.2f} GiB" + (" · 空间不足" if low else "")
+        except OSError:
+            healthy = False
+            space = "无法读取"
+        self.rows["可用空间"].setText(space)
+        if getattr(self.launcher, "safe_mode", False):
+            healthy = False
+            title = "安全模式 · 已暂停自动连接和硬件偏好恢复"
+        else:
+            title = "系统运行正常" if healthy else "请检查以下项目"
+        self.status.setText("●  " + title)
+        self.status.setProperty("healthy", healthy)
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
+        self.updated.emit()
+
+    def check(self):
+        self.refresh()
+        self.note.setText("上次检查  " + datetime.now().strftime("%H:%M:%S"))
+
+    def repair(self):
+        if not confirm(self, "一键修复", "检查并修复桌面偏好和自动备份，清理未使用的旧版指针缓存？"):
+            return
+        try:
+            for path in Disk.old_caches():
+                shutil.rmtree(path)
+            healthy = protection.repair()
+            if healthy and self.launcher:
+                self.launcher.apply_preferences()
+            result = "偏好检查与缓存清理完成" if healthy else "缺少有效备份，请在系统维护中手动恢复"
+        except (OSError, ValueError):
+            result = "修复未完成，请检查目录权限和剩余空间"
+        protection.record(result)
+        self.note.setText(result)
+        self.refresh()
+
+
+class RecoveryLog(Controls):
+    def __init__(self):
+        super().__init__("故障与恢复记录")
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setFixedHeight(132)
+        self.log.setPlaceholderText("暂无记录")
+        self.form.addRow(self.log)
+        self.note.hide()
+
+    def refresh(self):
+        text = "\n".join(reversed(protection.history()))
+        if text != self.log.toPlainText():
+            self.log.setPlainText(text)
 
 
 class Maintenance(Controls):
@@ -102,7 +235,8 @@ class Maintenance(Controls):
         if (prefs.folder() / "backup.json").exists() and not confirm(self, "备份", "覆盖上次桌面偏好备份？"):
             return
         try:
-            prefs.write(prefs.read(), "backup.json")
+            current = prefs.validated("system.json") if (prefs.folder() / "system.json").exists() else {}
+            prefs.write(current, "backup.json")
             self.refresh()
             self.note.setText("已备份到本机。")
         except (OSError, ValueError):

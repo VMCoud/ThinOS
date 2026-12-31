@@ -73,32 +73,73 @@ def valid_property(name, values):
     return name in ("Left Handed Enabled", "Natural Scrolling Enabled") and values in (["1"], ["0"])
 
 
+def load_json(name):
+    path = folder() / name
+    try:
+        if path.stat().st_size > 65536:
+            raise ValueError("文件过大")
+        return json.loads(path.read_text("utf8"))
+    except RecursionError:
+        raise ValueError("配置嵌套过深") from None
+
+
+def validated(name):
+    data = load_json(name)
+    if not isinstance(data, dict) or not all(valid(k, v) for k, v in data.items()):
+        raise ValueError("设置值无效")
+    return data
+
+
 def read(name="system.json"):
     try:
-        path = folder() / name
-        if path.stat().st_size > 65536:
-            raise ValueError
-        data = json.loads(path.read_text("utf8"))
-        if isinstance(data, dict) and all(valid(k, v) for k, v in data.items()):
-            return data
-    except (ValueError, OSError, RecursionError):
-        pass
-    if name != "system.json":
-        raise ValueError("备份不可用")
-    return {}
+        return validated(name)
+    except (ValueError, OSError):
+        if name != "system.json":
+            raise ValueError("备份不可用") from None
+    if not (folder() / "automatic.json").exists():
+        return {}
+    import protection
+    if not all(protection.options().values()):
+        return {}
+    return protection.restore_preferences() or {}
+
+
+def atomic_json(name, data):
+    payload = json.dumps(data, ensure_ascii=False, indent=2).encode("utf8")
+    if len(payload) > 65536:
+        raise ValueError("设置文件过大")
+    root = folder()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=root, delete=False) as tmp:
+        path = Path(tmp.name)
+        try:
+            tmp.write(payload)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        except OSError:
+            tmp.close()
+            path.unlink(missing_ok=True)
+            raise
+    try:
+        path.replace(root / name)
+        if hasattr(os, "O_DIRECTORY"):
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def write(data, name="system.json"):
-    if not all(valid(k, v) for k, v in data.items()):
+    if not isinstance(data, dict) or not all(valid(k, v) for k, v in data.items()):
         raise ValueError("设置值无效")
-    folder().mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=folder(), delete=False) as tmp:
-        path = Path(tmp.name)
-    try:
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf8")
-        path.replace(folder() / name)
-    finally:
-        path.unlink(missing_ok=True)
+    atomic_json(name, data)
+    if name == "system.json":
+        import protection
+        if protection.options()["backup"]:
+            protection.snapshot(data)
 
 
 def remember(widget, **values):

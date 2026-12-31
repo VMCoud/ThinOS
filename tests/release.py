@@ -110,6 +110,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         original = self.archive.read_bytes()
         with tarfile.open(self.archive) as tar:
+            self.assertIn("ThinOS-linux/desktop/protection.py", tar.getnames())
             self.assertEqual(tar.getmember("ThinOS-linux/deploy/start").mode, 0o755)
             self.assertEqual(tar.getmember("ThinOS-linux/deploy/kiosk.py").mode, 0o755)
             self.assertEqual(tar.getmember("ThinOS-linux/thinos-stream").mode, 0o755)

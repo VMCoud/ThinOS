@@ -24,7 +24,7 @@ from display import Layout
 from input_devices import Keyboard, Mouse
 from network import IPSettings, RecoverySettings, WakeSettings, Wired, Wireless
 from power import ACTIONS, Power
-from maintenance import About, Disk, Maintenance
+from maintenance import About, Disk, Maintenance, Protection, RecoveryLog
 from system_settings import Accessibility, Appearance, DateTime, General, Hostname, Startup
 
 from visual import Sheet, WindowDot, button, device_icon, label
@@ -63,7 +63,7 @@ def volume_percent(tool, output):
 GROUPS = {
     "系统": ("本机概览", "通用", "外观", "桌面与启动", "日期与时间", "辅助功能", "关于本机"),
     "连接与设备": ("网络", "蓝牙", "声音", "显示", "鼠标和键盘", "电源", "外部设备", "摄像头", "打印机", "USB 管理"),
-    "管理与维护": ("存储空间", "系统维护", "硬件信息", "性能监控", "用户权限", "安全策略", "集中管理"),
+    "管理与维护": ("存储空间", "系统保护", "硬件信息", "性能监控", "用户权限", "安全策略", "集中管理"),
 }
 
 
@@ -208,7 +208,10 @@ class DevicePanel(Sheet):
                     self.page(title, factory())
         if self.admin:
             self.page("存储空间", Disk())
-            self.page("系统维护", Maintenance(launcher, draft))
+            protection = Protection(launcher)
+            history = RecoveryLog()
+            protection.updated.connect(history.refresh)
+            self.page("系统保护", protection, history, Maintenance(launcher, draft))
             self.page("关于本机", About())
         if self.admin and draft is not None:
             self.security = Security(draft)

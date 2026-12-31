@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import socket
 from pathlib import Path
 import sys
 from time import monotonic
@@ -10,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from PySide6.QtCore import QEvent, QProcess, QTime, Qt, QTimer
 import system_preferences as prefs
+import protection
 from power import Energy
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
@@ -40,6 +43,10 @@ class Launcher(QWidget):
         super().__init__()
         self.setWindowTitle("ThinOS · 远程桌面")
         self.windowed = windowed
+        self.safe_mode = os.environ.get("THINOS_SAFE_MODE") == "1"
+        self.heartbeat_at = None
+        self.disk_check = 0
+        self.low_space = False
         if not windowed:
             self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.setMinimumSize(960, 704)
@@ -137,7 +144,7 @@ class Launcher(QWidget):
 
     def phone_arrived(self, serial):
         options = preferences()
-        if (not self.busy and self.phone not in self.sessions.entries
+        if (not self.safe_mode and not self.busy and self.phone not in self.sessions.entries
                 and options["auto"] and options["preferred"] == serial and not self.device_panel
                 and self.countdown is None and not QApplication.activeModalWidget()):
             self.open_phone(serial)
@@ -229,7 +236,7 @@ class Launcher(QWidget):
         light = not self.property("light")
         try:
             prefs.write(prefs.read() | {"theme": "light" if light else "dark"})
-        except OSError:
+        except (OSError, ValueError):
             self.home.message("暂时无法保存外观设置")
         self.theme = "light" if light else "dark"
         self.show_theme(light)
@@ -365,13 +372,21 @@ class Launcher(QWidget):
         self.sync(data)
         if self.first:
             self.first = False
-            if data["autoConnect"]:
+            if self.safe_mode:
+                self.home.message("安全模式 · 已暂停自动连接和硬件偏好恢复，请在系统保护中检查。")
+            elif data["autoConnect"]:
                 self.countdown = monotonic() + data["delay"]
                 self.tick()
 
     def sync(self, data):
         self.online = True
-        self.service.setText("配置已同步")
+        if monotonic() >= self.disk_check:
+            self.disk_check = monotonic() + 60
+            try:
+                _, self.low_space = protection.disk_status()
+            except OSError:
+                self.low_space = False
+        self.service.setText("存储空间不足" if self.low_space else "配置已同步")
         if data == self.data:
             return
         self.cancel_countdown()
@@ -657,10 +672,29 @@ def main():
         parser.error("请检查本机回环地址与只读令牌文件。")
 
     from session import Session
+    if protection.options()["backup"]:
+        protection.repair_on_start()
     app = QApplication([sys.argv[0]])
     apply_style(app)
     window = Launcher(viewer, args.url, Session, args.windowed)
-    if not args.windowed and app.platformName() == "xcb":
+    descriptor = os.environ.pop("THINOS_WATCH_FD", None)
+    if descriptor is not None:
+        channel = socket.socket(fileno=int(descriptor))
+        channel.set_inheritable(False)
+        channel.setblocking(False)
+
+        def heartbeat():
+            try:
+                channel.send(b"1" if window.online else b"0")
+                window.heartbeat_at = monotonic()
+            except OSError:
+                window.heartbeat_at = None
+
+        window.pulse = QTimer(window)
+        window.pulse.timeout.connect(heartbeat)
+        window.pulse.start(2000)
+        heartbeat()
+    if not args.windowed and app.platformName() == "xcb" and not window.safe_mode:
         window.recovery.timer.start(5000)
         window.energy = Energy(window)
         window.restore = QProcess(window)
