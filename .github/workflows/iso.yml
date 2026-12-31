@@ -123,7 +123,7 @@ jobs:
       - name: Verify offline installation and desktop
         run: |
           sha256sum -c *offline.iso.sha256
-          sudo -u "$(id -un)" -g kvm /usr/bin/python3 -u tests/offline_vm.py *offline.iso
+          sudo runuser -u "$(id -un)" -g kvm -- /usr/bin/python3 -u tests/offline_vm.py *offline.iso
       - uses: actions/upload-artifact@v4
         if: always()
         with:
