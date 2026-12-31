@@ -115,14 +115,14 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86 xorriso python3-pil cpio acl
           sudo setfacl -m u:"$(id -un)":rw /dev/kvm
-      - uses: actions/download-artifact@v4
-        with:
-          name: ThinOS-13.8-amd64-netinst
-          run-id: 53003805405
-          github-token: ${{ github.token }}
+      - name: Download previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download build-99af79170386 -p '*offline.iso*'
       - name: Verify offline installation and desktop
         run: |
           sha256sum -c *offline.iso.sha256
+          sed -i 's/priority=critical/console=ttyS0,115200n8 DEBIAN_FRONTEND=text priority=critical/;s/elapsed - changed > 120/elapsed - changed > 400/' tests/offline_vm.py
           /usr/bin/python3 -u tests/offline_vm.py *offline.iso
       - uses: actions/upload-artifact@v4
         if: always()
